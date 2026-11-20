@@ -5,13 +5,14 @@ import {setTimeout as sleep} from 'node:timers/promises';
 process.env.FINAL_HELPER='1';process.env.FINAL_RESULT_NAME='soak-results.json';
 const {fixture,report,request,upload,sample,save,output}=await import('./final-acceptance.mjs');
 Object.assign(fixture,JSON.parse(readFileSync(`${output}/private-fixture.json`)));
-const owner=fixture.users[0],doc=fixture.files.find(x=>x.name==='final-policy.txt');
+const owner=fixture.users[0],doc=fixture.files.find(x=>x.name==='final-policy.txt'&&x.owner===owner.id);
+assert.ok(doc,'owner text fixture required');
 // Fixtures can be older than access-token TTL. Start with a real login and
 // rotate the refresh cookie before expiry, as the browser client does.
 const login=await request(null,'/auth/login',{method:'POST',body:{login:owner.username,password:owner.password}});
 owner.token=login.data.access_token;owner.cookie=login.cookie;
 const started=Date.now(),end=started+600000,counts=Array(6).fill(0),unexpected=[],controlled=[];
-report.soak={started_at:new Date().toISOString(),duration_required_ms:600000,reader_actors:6,counts,uploads:0,writes:0,session_rotations:0};save();
+report.soak={started_at:new Date().toISOString(),duration_required_ms:600000,reader_actors:6,resource_sampler:process.env.FINAL_STATS_MODE||'docker-cli',counts,uploads:0,writes:0,session_rotations:0};save();
 const work=[];
 for(let actor=0;actor<6;actor++)work.push((async()=>{
  while(Date.now()<end){
@@ -34,7 +35,7 @@ work.push((async()=>{let n=0;while(Date.now()<end){
  await sleep(Math.min(30000,Math.max(0,end-Date.now())));
 }})());
 work.push((async()=>{while(Date.now()<end){
- try{await sample('steady-soak');}catch(error){unexpected.push({actor:'monitor',error:error.message});}
+ try{await sample('steady-soak');}catch(error){unexpected.push({actor:'monitor',error:error.message,code:error.code,signal:error.signal,killed:error.killed});}
  console.log(`SOAK elapsed=${Math.round((Date.now()-started)/1000)}s counts=${counts.join(',')} uploads=${report.soak.uploads}`);
  await sleep(Math.min(30000,Math.max(0,end-Date.now())));
 }})());

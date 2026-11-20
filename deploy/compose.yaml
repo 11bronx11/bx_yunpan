@@ -634,6 +634,7 @@ services:
       args: {TARGET: ai-direct-admin, GO_VERSION: "${GO_VERSION:-1.25.13}"}
     environment:
       <<: *app-environment
+      AI_MIGRATION_DSN: ${AI_MIGRATION_DSN:-postgres://${AI_POSTGRES_USER:-yunpan_ai}:${AI_POSTGRES_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
       AI_LEGACY_WRITERS_STOPPED: "${AI_LEGACY_WRITERS_STOPPED:-false}"
       DASHSCOPE_API_KEY: ""
     command: ["inspect"]

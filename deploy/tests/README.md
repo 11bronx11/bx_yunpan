@@ -37,6 +37,27 @@ python3 deploy/tests/repair-canonical-intents-20261120.py --output artifacts/int
 python3 deploy/tests/repair-canonical-intents-20261120.py --apply --output artifacts/intent-repair-<标识>
 ```
 
+### v3 切换后验收
+
+先按 `PG_SIMPLIFICATION_EXECUTION_2026-11-19.md` 完成停旧写者、备份、控制任务交接、摘要节点交接、AI 激活及控制激活。实际配置必须同时设置协议 3、新队列前缀和真实旧前缀。`ai-direct-admin` 的 Compose 角色必须取得显式 AI 迁移 DSN；本次实际交接发现并补齐该接线。切换协议与执行 contract 归档是两个独立动作，以下脚本不归档或删除历史表。
+
+```bash
+FINAL_OUTPUT=artifacts/v3-<标识> node deploy/tests/v3-acceptance.mjs
+# 留存运行状态基线后执行完整 600 秒浸泡；fixture 的第一个用户为新 v3 owner
+FINAL_STATS_MODE=oneshot FINAL_OUTPUT=artifacts/v3-<标识> node deploy/tests/final-soak.mjs
+FINAL_OUTPUT=artifacts/v3-<标识> node deploy/tests/v3-reconcile.mjs
+python3 deploy/tests/final-storage-audit.py artifacts/v3-<标识>
+python3 deploy/tests/final-index-audit.py artifacts/v3-<标识>
+python3 deploy/tests/final-broker-audit.py artifacts/v3-<标识>
+python3 deploy/tests/v3-failed-output-audit.py artifacts/v3-<标识>
+```
+
+`v3-acceptance.mjs` 重点验证旧文件/AI 可读性、新直接上传/缩略图、hash/abort/同内容竞态、AI 后继和摘要专用节点、作业 completion_refs，以及较小尖刺。旧 fixture 默认读取本次保留的 v2 验收账号，可用 `V3_LEGACY_FIXTURE` 指定。它会停启当前栈的 upload-worker，在停止期间提交 4 个真实上传，再用 `v3-broker-probe.py` 添加 12 条相同任务通知和 4 条旧协议通知；最终要求每个 create 仅执行一次、旧通知有隔离证据。请只在允许这些运行探针的栈执行。
+
+`v3-snapshot.mjs` 按 owner、会话、文件、对象及 AI 复合对象身份收集新任务，对照稳定 task/input/effect/outcome 回执，并要求新任务不写旧 results/executions/task_deliveries/task_continuations，也不写 AI 通用 artifact。`v3-reconcile.mjs` 进一步检查旧表总行数无增长、终态意图和预留收敛、AI 作业引用、无到期工作、浸泡期间容器未重启。运行时创建的 fixture 含凭据，目录与文件权限沿用最终验收工具约定。
+
+`FINAL_STATS_MODE=oneshot` 通过本机 Docker socket 对当前项目的运行容器读取单次资源统计，以 6 路有界请求采集 CPU 累计、内存、网络和 PID，避免全容器 `docker stats` CLI 等待第二帧。采样失败仍使浸泡失败；没有通过忽略监控错误改变通过条件。`v3-failed-output-audit.py` 则按失败操作的准确私有前缀列举字节，要求已清理、意图终结且控制任务不存在 result 指针。
+
 ## 专用资源验证
 
 以下工具只用于专用测试资源，不读取 `deploy/.env`，不部署业务栈，也不删除已有数据库、bucket 或卷。

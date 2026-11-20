@@ -7,6 +7,7 @@ import {promisify} from 'node:util';
 import {mkdirSync, writeFileSync, chmodSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {deflateSync} from 'node:zlib';
+import {request as httpRequest} from 'node:http';
 
 const exec = promisify(execFile);
 const base = process.env.FINAL_BASE || 'http://127.0.0.1:3000';
@@ -146,6 +147,34 @@ async function snapshot(label) {
   return snapshot;
 }
 async function sample(phase) {
+  if (process.env.FINAL_STATS_MODE === 'oneshot') {
+    const dockerJSON = path => new Promise((resolve, reject) => {
+      const req = httpRequest({socketPath: '/var/run/docker.sock', path, method: 'GET'}, res => {
+        const chunks=[];
+        res.on('data', c => chunks.push(c));
+        res.on('error', reject);
+        res.on('end', () => {
+          try { assert.equal(res.statusCode,200); resolve(JSON.parse(Buffer.concat(chunks).toString())); }
+          catch(error) { reject(error); }
+        });
+      });
+      req.setTimeout(10000, () => req.destroy(Error('Docker one-shot stats timeout')));
+      req.on('error', reject); req.end();
+    });
+    const filters=encodeURIComponent(JSON.stringify({label:['com.docker.compose.project=bx-yunpan']}));
+    const containers=await dockerJSON(`/containers/json?filters=${filters}`), samples=[];
+    let next=0;
+    await Promise.all(Array.from({length:Math.min(6,containers.length)},async()=>{
+      while(next<containers.length){
+        const c=containers[next++],s=await dockerJSON(`/containers/${c.Id}/stats?stream=false&one-shot=true`);
+        samples.push({name:c.Names[0],id:c.Id,read:s.read,cpu_total_ns:s.cpu_stats?.cpu_usage?.total_usage,
+          cpu_system_ns:s.cpu_stats?.system_cpu_usage,online_cpus:s.cpu_stats?.online_cpus,
+          memory_usage_bytes:s.memory_stats?.usage,memory_limit_bytes:s.memory_stats?.limit,
+          pids:s.pids_stats?.current,networks:s.networks});
+      }
+    }));
+    report.samples.push({at:new Date().toISOString(),phase,mode:'docker-api-one-shot',containers:samples});save();return;
+  }
   const {stdout} = await exec('docker', ['stats', '--no-stream', '--format', '{{json .}}'], {timeout: 15000});
   report.samples.push({at: new Date().toISOString(), phase, containers: stdout.trim().split('\n').filter(Boolean).map(x => JSON.parse(x))}); save();
 }
@@ -319,4 +348,4 @@ finally {
 }
 if(report.status!=='PASS')process.exitCode=1;
 }
-export {fixture,report,request,group,until,create,parts,finish,upload,download,snapshot,sample,sql,rows,quote,save,output};
+export {fixture,report,request,group,until,register,png,create,parts,finish,upload,download,snapshot,sample,sql,rows,quote,save,output};

@@ -2,6 +2,8 @@
 
 日期：2026-11-19。依据根目录 CONTROL_PG / AI_PG 两份同日计划。原计划继续作为验收基线；本文件区分代码、专用环境证据、实际运行切换和待验收项。
 
+2026-11-20 更新：实际 `bx-yunpan` 存量运行栈现已完成 v2→v3 协议激活；配置、存量交接、真实定向 E2E 与浸泡的最新结果见 [V3_CUTOVER_ACCEPTANCE_2026-11-20.md](V3_CUTOVER_ACCEPTANCE_2026-11-20.md)。下文保留 11-19 当时状态；真实库仍保留兼容历史表，未执行 contract 归档。
+
 ## 交付状态
 
 已实现可显式启用的 v3 直接执行链路及 expand → handover → activate → contract 工具。默认配置仍为 v2，实际 `deploy/.env` 未修改。源码迁移为业务 **37**、控制 **6**、AI **12**；专用库 CLI 的三个版本均为 `dirty=false`。
