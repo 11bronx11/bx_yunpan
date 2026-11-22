@@ -62,6 +62,22 @@ python3 deploy/tests/v3-failed-output-audit.py artifacts/v3-<标识>
 
 以下工具只用于专用测试资源，不读取 `deploy/.env`，不部署业务栈，也不删除已有数据库、bucket 或卷。
 
+### 客户端缓存验证
+
+`client-cache-browser.cjs` 使用专用账号和当前生产前端构建，验证跨标签页提交通知、IndexedDB 恢复和 304、离线恢复、响应丢失后的原操作确认、分页、真实上传下载、独立 AI 概览、缩略图字节复用、分享到期、删除及退出/切账号。输出目录必须已有权限为 0600 的 `browser-fixture.json`（`base`、`username`、`password`、`token`、`root`、`userId`）；`base` 仅接受 localhost 地址。报告不保存密码、token 或签名 URL。
+
+```bash
+CLIENT_CACHE_PLAYWRIGHT_MODULE=<独立运行器>/node_modules/playwright \
+CLIENT_CACHE_CHROMIUM=<Chromium可执行文件> \
+node deploy/tests/client-cache-browser.cjs <专用证据目录>/runtime
+```
+
+`client-cache-faults.py` 是 2026-11-22 隔离进程夹具的故障入口，读取其 `runtime/stage-env.json`、进程 PID 和端口记录，验证任务进程/容器身份后才注入故障。它会暂停专用 Redis/cache-worker、锁住专用 PG 的 folders 表、停止/启动 broker 应用，并在专用 core 域执行 disable/rotate/enable；不要用于开发或生产配置。结束或失败时恢复已暂停的进程及 broker 应用。原始日志和实际执行边界见根目录 `CLIENT_CACHE_VALIDATION_2026-11-22.md`。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 deploy/tests/client-cache-faults.py artifacts/client-cache-validation-20261122
+```
+
 `async-check.py` 接收一个权限为 0600 的 JSON 对象，键为仓库测试实际使用的 `TEST_*` 环境变量。它核对真实数据库身份、业务 34/控制 2 的迁移历史，并在关闭会话只读设置后验证 reader 的 INSERT/UPDATE/DELETE/DDL 均被数据库权限拒绝。关键测试缺失、跳过、失败或命令超时均不能通过。原始退出码、JSON 测试事件、skip 和文件摘要写入输出目录。
 
 业务库/控制库名必须明确包含 `test`、`async_` 或 `validation`。主机需提供 Go 1.25.13、Node 22、Docker、psql、Nginx；Go 由 `GOTOOLCHAIN=go1.25.13` 选择。Python 解析依赖来自 `backend/requirements-parser.txt`。进程验证额外使用 `minio==7.2.20`；浏览器使用独立 runner 的 `playwright@1.61.1`，不改前端依赖。

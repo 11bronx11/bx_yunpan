@@ -2,7 +2,7 @@ import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import { conditionalApi } from '../services/api';
 import { storage } from './database';
 import { cacheSession, endCacheSession, startCacheSession } from './session';
-import { applyMutation, invalidate, readResource } from './repository';
+import { applyMutation, invalidate, peekResource, readResource, subscribeScope } from './repository';
 
 jest.mock('../services/api', () => ({ conditionalApi: jest.fn(), api: jest.fn() }));
 global.indexedDB = indexedDB;
@@ -133,4 +133,65 @@ test('D05 legacy upload completion without a revision forces an unconditional sn
   expect(conditionalApi.mock.calls[1][1].headers['If-None-Match']).toBeUndefined();
   conditionalApi.mockResolvedValueOnce(response('2', 304)); await readResource(request());
   expect(conditionalApi.mock.calls[2][1].headers['If-None-Match']).toBe('W/"core-epoch-2"');
+});
+
+test('concurrent cold reads cannot replace an epoch already established by another response', async () => {
+  let first; let late;
+  conditionalApi.mockImplementationOnce(() => new Promise(resolve => { first = resolve; }));
+  conditionalApi.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
+  const current = readResource(request());
+  const old = readResource({ ...request(), resource: 'other-folder', path: '/other' });
+  const rejected = old.then(() => null, error => error);
+  while (!first || !late) await pause();
+  first(response('2', 200, 'current-epoch')); await current;
+  late(response('99', 200, 'retired-epoch')); expect(await rejected).toHaveProperty('name', 'AbortError');
+  expect(cacheSession.epoch).toBe('current-epoch');
+  expect(peekResource('directory', 'folder', 'name_asc:50')).toHaveProperty('items.0.id', 'first');
+});
+
+test('a late denial from an invalidated read cannot evict a newer confirmed body', async () => {
+  conditionalApi.mockResolvedValueOnce(response()); await readResource(request());
+  let deny;
+  conditionalApi.mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; }));
+  const old = readResource(request());
+  const rejected = old.then(() => null, error => error);
+  while (!deny) await pause();
+  invalidate('directory', 'folder', '2');
+  conditionalApi.mockResolvedValueOnce(response('2', 200, 'core-epoch', { items: [{ id: 'confirmed' }] }));
+  await readResource(request());
+  deny(Object.assign(new Error('old snapshot denied'), { status: 404 })); expect(await rejected).toHaveProperty('name', 'AbortError');
+  expect(peekResource('directory', 'folder', 'name_asc:50')).toHaveProperty('items.0.id', 'confirmed');
+  expect((await storage.read(`1|${cacheSession.userId}|directory:folder|name_asc:50`, 'core-epoch')).revision).toBe('2');
+});
+
+test('a changed temporal share snapshot starts a new persisted pagination manifest', async () => {
+  const shares = { type: 'shares', resource: cacheSession.userId, query: 'active:10', path: '/shares' };
+  conditionalApi.mockResolvedValueOnce(response('1', 200, 'core-epoch', { items: [{ id: 'first' }], page: { has_more: true, next_cursor: 'next' }, snapshot: { temporal_revision: 'before-expiry' } }));
+  await readResource(shares);
+  conditionalApi.mockResolvedValueOnce(response('1', 200, 'core-epoch', { items: [{ id: 'second' }], page: { has_more: false }, snapshot: { temporal_revision: 'before-expiry' } }));
+  await readResource({ ...shares, page: 'next', path: '/shares?cursor=next' });
+  conditionalApi.mockResolvedValueOnce(response('1', 200, 'core-epoch', { items: [], page: { has_more: false }, snapshot: { temporal_revision: 'after-expiry' } }));
+  await readResource(shares);
+  const stored = await storage.read(`1|${cacheSession.userId}|shares:${cacheSession.userId}|active:10`, 'core-epoch');
+  expect(stored.pages.next).toBeUndefined();
+  expect(stored.pages[''].body.items).toEqual([]);
+});
+
+test('one mutation establishes directory and tree barriers before a subscriber reloads both', async () => {
+  conditionalApi.mockResolvedValue(response());
+  await readResource(request());
+  const tree = { type: 'tree', resource: cacheSession.userId, query: 'breadcrumb:folder', path: '/breadcrumb' };
+  await readResource(tree);
+  conditionalApi.mockResolvedValue(response('2'));
+  let reloaded;
+  const unsubscribe = subscribeScope('directory', 'folder', () => {
+    reloaded = Promise.all([readResource(request()), readResource(tree)]).then(() => 'confirmed', error => error.name);
+  });
+  try {
+    applyMutation({ userId: cacheSession.userId, epoch: 'core-epoch', operationId: 'batch-notice', affectedScopes: [
+      { type: 'directory', resource_id: 'folder', revision: '2' },
+      { type: 'tree', resource_id: cacheSession.userId, revision: '2' },
+    ] });
+    expect(await reloaded).toBe('confirmed');
+  } finally { unsubscribe(); }
 });

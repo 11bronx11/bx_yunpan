@@ -61,7 +61,7 @@ test('enforces 50 files while allowing deselection and continuing an empty scan 
   fireEvent.click(screen.getByRole('checkbox', { name: /selected-0.txt/ }));
   expect(screen.getByRole('checkbox', { name: /beta.txt/ })).not.toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox', { name: /beta.txt/ }));
-  expect(screen.getByText('最多选择 50 个文件')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('最多选择 50 个文件')).toBeVisible());
 });
 
 test('loads nested directory filters from the real items and page contract', async () => {

@@ -288,3 +288,30 @@ test('F08 a cached root, path and list remain visible when confirmation fails of
   expect(await screen.findByText('显示上次保存的目录内容，联网后重新确认')).toHaveAttribute('role', 'status');
   expect(screen.queryByText('这个目录还是空的')).not.toBeInTheDocument();
 });
+
+test('an epoch change replaces displayed rows even when the numeric directory revision is reused', async () => {
+  getChildren.mockResolvedValueOnce({ items: [pageFile('before-restore.pdf')], page: { has_more: true, next_cursor: 'retired-cursor' }, snapshot: { epoch: 'retired-epoch', children_revision: '2' } })
+    .mockResolvedValueOnce({ items: [pageFile('after-restore.pdf')], page: { has_more: false }, snapshot: { epoch: 'current-epoch', children_revision: '2' } });
+  renderDrive();
+  expect(await screen.findByText('before-restore.pdf')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /根目录/ }));
+  await waitFor(() => expect(getChildren).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText('after-restore.pdf')).toBeInTheDocument();
+  expect(screen.queryByText('before-restore.pdf')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument();
+});
+
+test('revalidating the first page preserves later displayed pages from the same snapshot', async () => {
+  const snapshot = { epoch: 'core-epoch', children_revision: '2' };
+  const first = { items: [pageFile('first-page.pdf')], page: { has_more: true, next_cursor: 'next' }, snapshot };
+  getChildren.mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ items: [pageFile('last-page.pdf')], page: { has_more: false }, snapshot })
+    .mockImplementationOnce((_, { onStored }) => { onStored?.(first); return Promise.resolve(first); });
+  renderDrive();
+  fireEvent.click(await screen.findByRole('button', { name: '加载更多' }));
+  expect(await screen.findByText('last-page.pdf')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /根目录/ }));
+  await waitFor(() => expect(getChildren).toHaveBeenCalledTimes(3));
+  expect(screen.getByText('last-page.pdf')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument();
+});

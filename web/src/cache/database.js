@@ -1,4 +1,4 @@
-import { maximum } from './revisions';
+import { compare, maximum } from './revisions';
 // This database belongs only to the read cache. Upload recovery storage is
 // deliberately independent. Every late write checks the durable account fence.
 let opening;
@@ -75,10 +75,10 @@ export const storage = {
             cached.onsuccess = () => {
               // No persisted body means a later read cannot send an old ETag.
               // Keep floors for every retained scope, independently of page LRU.
-              const scopes = new Set(cached.result.filter(r => r.epoch === epoch).map(r => r.base.split('|')[2]));
+              const scopes = new Set(cached.result.map(r => `${r.epoch}|${r.base.split('|')[2]}`));
               const minima = { ...row.minima };
-              Object.keys(minima).forEach(key => { if (!scopes.has(key.split('|')[1])) delete minima[key]; });
-              if (scopes.has(scope)) minima[`${epoch}|${scope}`] = maximum(minima[`${epoch}|${scope}`], revision);
+              Object.keys(minima).forEach(key => { if (!scopes.has(key)) delete minima[key]; });
+              if (scopes.has(`${epoch}|${scope}`)) minima[`${epoch}|${scope}`] = maximum(minima[`${epoch}|${scope}`], revision);
               store.put({ ...row, minima });
             };
           };
@@ -141,14 +141,22 @@ export const storage = {
           let accepted = false;
           check.onsuccess = () => {
             if (check.result?.fence !== fence || !valid()) return;
-            tx.objectStore('records').put(record); accepted = true;
-            // Bound persistent JSON independently from memory. Each manifest
-            // contains its pages atomically; thumbnail blobs have another cap.
-            const all = tx.objectStore('records').index('user').getAll(record.userId);
-            all.onsuccess = () => {
-              const rows = all.result.sort((a, b) => b.touched - a.touched);
-              let bytes = 0;
-              rows.forEach((row, index) => { bytes += row.bytes || 0; if (index >= 200 || bytes > 20 * 1024 * 1024) tx.objectStore('records').delete(row.key); });
+            const minimum = check.result.minima?.[`${record.epoch}|${record.base.split('|')[2]}`];
+            if (minimum && compare(record.revision, minimum) < 0) return;
+            const previous = tx.objectStore('records').get(record.key);
+            previous.onsuccess = () => {
+              // Another tab can commit while this tab is awaiting its HTTP
+              // response. Compare in the same transaction as the durable fence.
+              if (!valid() || (previous.result && compare(record.revision, previous.result.revision) < 0)) return;
+              tx.objectStore('records').put(record); accepted = true;
+              // Bound persistent JSON independently from memory. Each manifest
+              // contains its pages atomically; thumbnail blobs have another cap.
+              const all = tx.objectStore('records').index('user').getAll(record.userId);
+              all.onsuccess = () => {
+                const rows = all.result.sort((a, b) => b.touched - a.touched);
+                let bytes = 0;
+                rows.forEach((row, index) => { bytes += row.bytes || 0; if (index >= 200 || bytes > 20 * 1024 * 1024) tx.objectStore('records').delete(row.key); });
+              };
             };
           };
           tx.oncomplete = () => resolve(accepted);

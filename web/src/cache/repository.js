@@ -34,7 +34,7 @@ export const subscribeScope = (type, resource, fn) => {
   listeners.get(scope).add(fn);
   return () => { const set = listeners.get(scope); set?.delete(fn); if (!set?.size) listeners.delete(scope); };
 };
-export const invalidate = (type, resource, minimum = '') => {
+const markInvalid = (type, resource, minimum = '') => {
   const scope = scopeKey(type, resource); const b = barrier(scope);
   if (minimum && !revision(minimum)) return;
   b.minimum = maximum(b.minimum, minimum); b.generation += 1; if (!minimum) b.force = true;
@@ -42,8 +42,9 @@ export const invalidate = (type, resource, minimum = '') => {
   if (!minimum && userId) void storage.removeScope(userId, scope, fence, () => cacheSession.userId === userId && cacheSession.generation === generation);
   if (minimum && userId && epoch) void storage.saveMinimum(userId, epoch, scope, b.minimum, fence, () => cacheSession.userId === userId && cacheSession.generation === generation);
   inflight.forEach(request => { if (request.scope === scope) request.controller.abort(); });
-  notify(scope);
+  return scope;
 };
+export const invalidate = (type, resource, minimum = '') => { const scope = markInvalid(type, resource, minimum); if (scope) notify(scope); };
 export const applyMutation = message => {
   if (!cacheSession.userId || message.userId !== cacheSession.userId) return;
   if (cacheSession.epoch && message.epoch !== cacheSession.epoch) return;
@@ -51,7 +52,10 @@ export const applyMutation = message => {
   if (message.operationId && seenOperations.has(message.operationId)) return;
   if (message.operationId) { seenOperations.add(message.operationId); if (seenOperations.size > 1000) seenOperations.delete(seenOperations.values().next().value); }
   invalidateMedia(message.affectedScopes);
-  (message.affectedScopes || []).forEach(s => invalidate(s.type, s.resource_id, s.revision));
+  // A subscriber may immediately load both children and breadcrumb. Establish
+  // every barrier first so a later scope in this bundle cannot abort that load.
+  const affected = new Set((message.affectedScopes || []).map(s => markInvalid(s.type, s.resource_id, s.revision)).filter(Boolean));
+  affected.forEach(notify);
 };
 let channel;
 if (typeof BroadcastChannel !== 'undefined') {
@@ -122,6 +126,9 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
       const currentRevision = response.headers.get('X-Scope-Revision');
       if ((!responseEpoch || !revision(currentRevision)) && type === 'ai' && response.status === 200) return response.body;
       if (!responseEpoch || !revision(currentRevision)) throw new Error('服务端缓存协议尚未就绪');
+      // A concurrent cold read may already have established this domain's
+      // epoch. A request sent without an epoch cannot replace that decision.
+      if (!epoch && epochNow() && epochNow() !== responseEpoch) throw abortError();
       if (responseEpoch === epoch && minimum && compare(currentRevision, minimum) < 0) throw abortError();
       const changedEpoch = epoch && responseEpoch !== epoch;
       if (changedEpoch) {
@@ -137,9 +144,11 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
       if (latest?.epoch === responseEpoch) entry = latest;
       const now = Date.now();
       const body = response.status === 304 ? cached.body : response.body;
-      if (page && entry && entry.revision !== currentRevision) throw Object.assign(new Error('目录已变化'), { code: 'drive.cursor_stale' });
-      const next = entry && entry.epoch === responseEpoch && entry.revision === currentRevision ? { ...entry, pages: { ...entry.pages } }
-        : { base, domain, key: `${base}|${responseEpoch}`, userId: captured.userId, epoch: responseEpoch, revision: currentRevision, pages: {}, complete: false };
+      const temporal = body?.snapshot?.temporal_revision || '';
+      const sameSnapshot = entry && entry.epoch === responseEpoch && entry.revision === currentRevision && (entry.temporal || '') === temporal;
+      if (page && entry && !sameSnapshot) throw Object.assign(new Error('目录已变化'), { code: type === 'shares' ? 'share.cursor_stale' : 'drive.cursor_stale' });
+      const next = sameSnapshot ? { ...entry, pages: { ...entry.pages } }
+        : { base, domain, key: `${base}|${responseEpoch}`, userId: captured.userId, epoch: responseEpoch, revision: currentRevision, temporal, pages: {}, complete: false };
       next.pages[page] = { body, etag: response.headers.get('ETag'), lastValidatedAt: now, validUntil: response.headers.get('X-Cache-Valid-Until') };
       let anchor = ''; const visited = new Set(); next.complete = false;
       while (next.pages[anchor] && !visited.has(anchor)) {
@@ -156,6 +165,7 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
       if (!valid(responseEpoch)) throw abortError();
       return body;
     })().catch(error => {
+      if (!valid()) throw abortError();
       if ((error.status === 403 || error.status === 404) && cacheSession.generation === captured.generation) { entries.delete(base); void storage.remove(captured.userId, base, cacheSession.fence, () => cacheSession.generation === captured.generation); }
       throw error;
     }).finally(() => { if (inflight.get(requestKey) === shared) inflight.delete(requestKey); });

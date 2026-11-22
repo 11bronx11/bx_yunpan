@@ -143,15 +143,20 @@ const Drive = () => {
     setLoadError('');
     try {
       const [children, breadcrumb] = await Promise.all([
-        getChildren(folderId, { cursor, limit: 50, signal, onStored: stored => { if (!signal.aborted && !cursor) { setFolder(folderId); setItems(stored.items || []); setChecking(true); } } }),
+        getChildren(folderId, { cursor, limit: 50, signal, onStored: stored => {
+          if (!signal.aborted && !cursor) {
+            const same = displayed.current?.folderId === folderId && stored.snapshot?.children_revision && displayed.current?.revision === stored.snapshot.children_revision && displayed.current?.epoch === stored.snapshot.epoch;
+            setFolder(folderId); if (!same) setItems(stored.items || []); setChecking(true);
+          }
+        } }),
         cursor ? Promise.resolve(null) : getBreadcrumb(folderId, { signal, onStored: stored => { if (!signal.aborted) setCrumbs(stored.items || []); } }),
       ]);
       if (signal.aborted) return;
       setFolder(folderId);
-      const same = displayed.current?.folderId === folderId && children.snapshot?.children_revision && displayed.current?.revision === children.snapshot.children_revision;
+      const same = displayed.current?.folderId === folderId && children.snapshot?.children_revision && displayed.current?.revision === children.snapshot.children_revision && displayed.current?.epoch === children.snapshot.epoch;
       setItems(current => cursor ? [...new Map([...current, ...(children.items || [])].map(item => [item.id, item])).values()] : same ? current : children.items || []);
       if (cursor || !same) setPage(children.page || { has_more: false, next_cursor: '' });
-      displayed.current = { folderId, revision: children.snapshot?.children_revision };
+      displayed.current = { folderId, epoch: children.snapshot?.epoch, revision: children.snapshot?.children_revision };
       if (breadcrumb) {
         setCrumbs(breadcrumb.items || []);
       }
