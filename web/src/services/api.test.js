@@ -1,4 +1,18 @@
-import { api, onSessionExpired, setAccessToken } from './api';
+import { api, errorMessage, onSessionExpired, setAccessToken } from './api';
+
+test.each(['cache.unavailable', 'cache.overloaded', 'cache.minimum_not_met', 'mutation.unavailable', 'mutation.receipt_expired', 'client.mutation_pending', 'client.cache_changed'])('hides protocol details for %s', code => {
+  expect(errorMessage(code, 503, 'internal details')).toBe('服务失败');
+});
+
+test.each([408, 504])('shows a generic service failure for a write timeout (%s)', async status => {
+  const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+    status, ok: false, headers: { get: () => 'application/json' },
+    json: async () => ({ error: { code: 'internal.error' } }),
+  });
+  try {
+    await expect(api('/api/v1/folders', { method: 'POST', body: '{}' }, false)).rejects.toMatchObject({ status, message: '服务失败' });
+  } finally { fetchMock.mockRestore(); }
+});
 
 test('explains invalid share parameters without reporting a file conflict', async () => {
   const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({

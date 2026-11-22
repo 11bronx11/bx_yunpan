@@ -90,9 +90,6 @@ const AIAsk = () => {
       </Composer>
       <ResultSection>
         <ResultTitle>回答</ResultTitle>
-        {answer?.retrieval?.degraded && <Alert type="info" message="本次使用可用的文本检索生成回答" />}
-        {answer?.coverage?.missing_evidence_file_ids?.length > 0 && <Alert type="warning" message="部分所选文件没有找到相关证据，回答未覆盖这些文件。" />}
-
         {answer
           ? <Answer className="page-reveal">{answer.answer}</Answer>
           : <GraphicEmpty title={asking ? '正在整理答案' : '等待你的问题'} />}

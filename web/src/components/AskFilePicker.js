@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Modal, Spin, Tooltip, TreeSelect, Typography } from 'antd';
+import { App, Button, Checkbox, Modal, Spin, Tooltip, TreeSelect, Typography } from 'antd';
 import { ClearOutlined, FileOutlined, SearchOutlined } from '@ant-design/icons';
 import Input from './IMEInput';
 import { getRoot, getChildren } from '../services/drive';
 import { listAskableFiles } from '../services/ai';
-import { subscribeCacheChanges } from '../cache/repository';
 import './AskFilePicker.css';
 
 // Selection lives independently of the current result page and search query.
@@ -20,6 +19,7 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
   const [incomplete, setIncomplete] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const selectionOverLimit = draft.size > 50;
   const controller = useRef(null);
   const directoryController = useRef(null);
   const directoryRequests = useRef(new Map());
@@ -34,6 +34,8 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     const cached = results.current.get(key);
     if (!cursor && cached) {
       setItems(cached.items); setPage(cached.page); setIncomplete(cached.incomplete);
+      setLoading(false); setError('');
+      return;
     }
     setLoading(true); setError('');
     try {
@@ -90,7 +92,7 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     })().catch(error => {
       if (!abort.signal.aborted) {
         directoryRequests.current.delete(node.value);
-        message.error({ key: 'ask-picker-directory-error', content: '目录暂时无法加载，请重新打开选择文件。' });
+        message.error({ key: 'ask-picker-directory-error', content: error.message === '服务失败' ? error.message : '目录暂时无法加载，请重新打开选择文件。' });
       }
       throw error;
     });
@@ -109,8 +111,8 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
       setExpandedFolders([root.id]);
       // Child loading reports its own error; do not notify twice here.
       return loadFolders(node).catch(() => {});
-    }).catch(() => {
-      if (!abort.signal.aborted) message.error({ key: 'ask-picker-directory-error', content: '目录暂时无法加载，请重新打开选择文件。' });
+    }).catch(error => {
+      if (!abort.signal.aborted) message.error({ key: 'ask-picker-directory-error', content: error.message === '服务失败' ? error.message : '目录暂时无法加载，请重新打开选择文件。' });
     });
   }, [loadFolders, message]);
   useEffect(() => {
@@ -118,27 +120,13 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     reloadFolders();
     return () => directoryController.current?.abort();
   }, [open, reloadFolders]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const refresh = (scopes = null) => {
-      if (document.visibilityState === 'hidden' || (scopes?.length && scopes.every(scope => scope.startsWith('ai:')))) return;
-      results.current.clear();
-      if (!scopes || scopes.some(scope => scope.startsWith('tree:') || scope === 'core:*')) reloadFolders();
-      void load();
-    };
-    const visible = () => refresh();
-    const unsubscribe = subscribeCacheChanges(refresh);
-    const timer = setInterval(() => refresh([]), 30000);
-    window.addEventListener('focus', visible); window.addEventListener('online', visible); document.addEventListener('visibilitychange', visible);
-    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', visible); window.removeEventListener('online', visible); document.removeEventListener('visibilitychange', visible); };
-  }, [open, load, reloadFolders]);
   const toggle = file => setDraft(previous => {
     const next = new Map(previous);
     if (next.has(file.id)) next.delete(file.id);
-    else if (next.size < 50) next.set(file.id, file);
+    else next.set(file.id, file);
     return next;
   });
-  return <Modal rootClassName="ask-file-picker" open={open} title="选择问答文件" onCancel={onCancel} onOk={() => onApply([...draft.values()])} afterOpenChange={visible => { if (visible) searchInput.current?.focus(); }} okText="应用选择" cancelText="取消" width={680} destroyOnClose>
+  return <Modal rootClassName="ask-file-picker" open={open} title="选择问答文件" onCancel={onCancel} onOk={() => { if (!selectionOverLimit) onApply([...draft.values()]); }} okButtonProps={{ disabled: selectionOverLimit }} afterOpenChange={visible => { if (visible) searchInput.current?.focus(); }} okText="应用选择" cancelText="取消" width={680} destroyOnClose>
     <div className="ask-picker-body">
       <Input ref={searchInput} aria-label="搜索可问答文件" placeholder="搜索全部目录的文件" prefix={<SearchOutlined />} allowClear value={query} onChange={event => { setQuery(event.target.value); setFolder(''); }} />
       <div className="ask-picker-toolbar">
@@ -148,11 +136,10 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
           <Button className="ask-picker-clear" aria-label="清空选择" icon={<ClearOutlined />} disabled={draft.size === 0} onClick={() => setDraft(new Map())} />
         </Tooltip>
       </div>
-      {draft.size === 50 && <Alert type="info" message="最多选择 50 个文件" />}
       {error && <Button onClick={() => load()}>重试</Button>}
       <Spin spinning={loading} delay={120} wrapperClassName="ask-picker-results" tip="正在加载文件">
         <div className="ask-picker-list" aria-label="可问答文件" aria-busy={loading}>
-          {items.map(file => <Checkbox key={file.id} className="ask-file-row" checked={draft.has(file.id)} disabled={loading || (!draft.has(file.id) && draft.size >= 50)} onChange={() => toggle(file)}>
+          {items.map(file => <Checkbox key={file.id} className="ask-file-row" checked={draft.has(file.id)} disabled={loading} onChange={() => toggle(file)}>
             <span className="ask-file-icon" aria-hidden="true"><FileOutlined /></span>
             <span className="ask-file-copy"><span className="ask-file-name" title={file.name}>{file.name}</span>{!folder && <span className="ask-file-path" title={file.path || file.name}>{file.path || file.name}</span>}</span>
           </Checkbox>)}

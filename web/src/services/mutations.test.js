@@ -22,7 +22,7 @@ test('A02 an uncertain response is confirmed without executing a new write', asy
 test('F06 unknown writes keep their original Key with unavailable IndexedDB', async () => {
   api.mockRejectedValue(new Error('offline'));
   const options = { method: 'POST', body: '{"name":"one"}' };
-  await expect(mutate('/folders', options, 'original')).rejects.toHaveProperty('pending', true);
+  await expect(mutate('/folders', options, 'original')).rejects.toMatchObject({ pending: true, message: '服务失败' });
   expect(mutationMetrics.unknown).toBe(1);
   api.mockResolvedValueOnce(success);
   await expect(mutate('/folders', options, 'new-key-must-not-run')).resolves.toEqual({ id: 'created' });

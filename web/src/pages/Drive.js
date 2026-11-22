@@ -4,8 +4,6 @@ import Input from '../components/IMEInput';
 import { DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, FolderAddOutlined, FolderOpenOutlined, FolderOutlined, ImportOutlined, LeftOutlined, LinkOutlined, MoreOutlined, ReloadOutlined, RightOutlined, RobotOutlined, UploadOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import CachedThumbnail from '../components/CachedThumbnail';
-import { directories } from '../cache/directories';
-import { subscribeScope } from '../cache/repository';
 import { getFileStatuses } from '../services/ai';
 import { cacheSession } from '../cache/session';
 import { useAuth } from '../contexts/AuthContext';
@@ -97,6 +95,7 @@ const Drive = () => {
   const { enqueueUploads } = useTransfers();
   const navigate = useNavigate();
   const [route, setRoute] = useSearchParams();
+  const setRouteRef = useRef(setRoute); setRouteRef.current = setRoute;
   const routeFolder = route.get('folder');
   const routeRef = useRef(routeFolder); routeRef.current = routeFolder;
   const activeFolder = useRef(null);
@@ -107,17 +106,16 @@ const Drive = () => {
   const rootNode = useRef(null);
   const [folder, setFolder] = useState(null);
   const [items, setItems] = useState([]);
-  const statusKey = items.filter(item => item.type === 'file').map(item => item.id).join('|');
   const [crumbs, setCrumbs] = useState([]);
   const [page, setPage] = useState({ has_more: false, next_cursor: '' });
   const visibleView = useRef(null);
   visibleView.current = { folder, items, crumbs, page };
   const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState('');
   const rootRequest = useRef(null);
   const folderRequest = useRef(null);
+  const statusRequests = useRef(new Set());
   const [createOpen, setCreateOpen] = useState(false);
   const [folderName, setFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -135,8 +133,12 @@ const Drive = () => {
     const previous = visibleView.current;
     const previousDisplayed = displayed.current;
     activeFolder.current = folderId;
-    if (!cursor && cacheSession.userId && routeRef.current !== folderId) setRoute({ folder: folderId });
+    if (!cursor && cacheSession.userId && routeRef.current !== folderId) setRouteRef.current({ folder: folderId });
     folderRequest.current?.abort();
+    if (!cursor) {
+      statusRequests.current.forEach(request => request.abort());
+      statusRequests.current.clear();
+    }
     const controller = new AbortController();
     folderRequest.current = controller;
     const { signal } = controller;
@@ -145,18 +147,8 @@ const Drive = () => {
     setLoadError('');
     try {
       const [children, breadcrumb] = await Promise.all([
-        getChildren(folderId, { cursor, limit: 50, signal, onStored: stored => {
-          if (!signal.aborted && !cursor) {
-            const same = displayed.current?.folderId === folderId && stored.snapshot?.children_revision && displayed.current?.revision === stored.snapshot.children_revision && displayed.current?.epoch === stored.snapshot.epoch;
-            setFolder(folderId);
-            if (!same) {
-              setItems(stored.items || []); setPage(stored.page || { has_more: false, next_cursor: '' });
-              displayed.current = { folderId, epoch: stored.snapshot?.epoch, revision: stored.snapshot?.children_revision };
-            }
-            setChecking(true);
-          }
-        } }),
-        cursor ? Promise.resolve(null) : getBreadcrumb(folderId, { signal, onStored: stored => { if (!signal.aborted) setCrumbs(stored.items || []); } }),
+        getChildren(folderId, { cursor, limit: 50, signal }),
+        cursor ? Promise.resolve(null) : getBreadcrumb(folderId, { signal }),
       ]);
       if (signal.aborted) return;
       setFolder(folderId);
@@ -169,6 +161,16 @@ const Drive = () => {
       }
       setLoading(false);
       setLoadingMore(false);
+      const fileIds = (children.items || []).filter(item => item.type === 'file').map(item => item.id);
+      if (cacheSession.userId && fileIds.length) {
+        const statusRequest = new AbortController();
+        statusRequests.current.add(statusRequest);
+        void getFileStatuses(fileIds, { signal: statusRequest.signal }).then(response => {
+          if (statusRequest.signal.aborted) return;
+          const statuses = new Map(response.items.map(value => [value.file_id, value.status]));
+          setItems(current => current.map(item => statuses.has(item.id) ? { ...item, ai_status: statuses.get(item.id) } : item));
+        }).catch(() => {}).finally(() => statusRequests.current.delete(statusRequest));
+      }
     } catch (error) {
       if (signal.aborted || error.name === 'AbortError') return;
       if (error.code === 'drive.cursor_stale' && cursor) {
@@ -180,7 +182,7 @@ const Drive = () => {
           setFolder(previous.folder); setItems(previous.items); setCrumbs(previous.crumbs); setPage(previous.page);
           displayed.current = previousDisplayed;
           activeFolder.current = previous.folder;
-          if (cacheSession.userId) setRoute({ folder: previous.folder });
+          if (cacheSession.userId) setRouteRef.current({ folder: previous.folder });
         } else {
           setItems([]); setPage({ has_more: false, next_cursor: '' }); displayed.current = null;
           setCrumbs(rootNode.current ? [rootNode.current] : []); setFolder(null);
@@ -195,23 +197,21 @@ const Drive = () => {
     } finally {
       if (!signal.aborted) {
         setLoading(false);
-        setLoadingMore(false); setChecking(false);
+        setLoadingMore(false);
       }
     }
-  }, [logout, message, setRoute]);
+  }, [logout, message]);
 
   const openRoot = useCallback(() => {
     rootRequest.current?.abort();
     const controller = new AbortController();
     rootRequest.current = controller;
     setLoadError('');
-    let opened = false; let openedEpoch;
-    const showRoot = (value, confirmed = false) => {
+    getRoot({ signal: controller.signal }).then(value => {
       if (controller.signal.aborted) return;
       rootNode.current = value; setRoot(value);
-      if (!opened || (confirmed && openedEpoch !== cacheSession.epoch)) { opened = true; openedEpoch = cacheSession.epoch; return loadFolder(routeRef.current || value.id); }
-    };
-    getRoot({ signal: controller.signal, onStored: showRoot }).then(value => showRoot(value, true)).catch(error => {
+      return loadFolder(routeRef.current || value.id);
+    }).catch(error => {
       if (!controller.signal.aborted && error.name !== 'AbortError') {
         const text = error.message || '网盘加载失败';
         setLoadError(text);
@@ -220,58 +220,12 @@ const Drive = () => {
     });
   }, [loadFolder, message]);
   useEffect(() => {
+    const pendingStatusRequests = statusRequests.current;
     openRoot();
-    return () => { rootRequest.current?.abort(); folderRequest.current?.abort(); };
+    return () => { rootRequest.current?.abort(); folderRequest.current?.abort(); pendingStatusRequests.forEach(request => request.abort()); pendingStatusRequests.clear(); };
   }, [openRoot]);
   useEffect(() => () => message.destroy('drive-load-error'), [message]);
   useEffect(() => { if (routeFolder && activeFolder.current && activeFolder.current !== routeFolder) void loadFolder(routeFolder); }, [routeFolder, loadFolder]);
-  useEffect(() => {
-    if (!folder || !cacheSession.userId) return undefined;
-    let active = true; let scheduled = false;
-    const refresh = () => {
-      if (scheduled || document.visibilityState === 'hidden') return;
-      scheduled = true;
-      // A folder mutation can invalidate both the list and its path at once.
-      // Coalesce the two notifications before starting a replacement request.
-      Promise.resolve().then(() => { scheduled = false; if (active) void loadFolder(folder); });
-    };
-    const unsubscribe = directories.subscribe(folder, refresh);
-    const unsubscribeTree = subscribeScope('tree', cacheSession.userId, refresh);
-    const timer = setInterval(refresh, 30000);
-    window.addEventListener('focus', refresh); window.addEventListener('online', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { active = false; unsubscribe(); unsubscribeTree(); clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); };
-  }, [folder, loadFolder]);
-  useEffect(() => {
-    if (!cacheSession.userId || !statusKey) return undefined;
-    const controller = new AbortController(); const visible = new Set();
-    let timer; let active = true; let running = false;
-    const schedule = delay => { clearTimeout(timer); if (active) timer = setTimeout(refresh, delay); };
-    const refresh = async () => {
-      if (!active || running) return;
-      if (document.visibilityState === 'hidden' || !visible.size) { schedule(30000); return; }
-      running = true; let terminal = true;
-      try {
-        const ids = [...visible]; const statuses = new Map();
-        for (let offset = 0; offset < ids.length; offset += 100) {
-          const response = await getFileStatuses(ids.slice(offset, offset + 100), { signal: controller.signal });
-          for (const value of response.items) { statuses.set(value.file_id, value.status); terminal = terminal && ['indexed', 'failed', 'unsupported'].includes(value.status); }
-        }
-        if (active) setItems(current => current.map(item => statuses.has(item.id) ? { ...item, ai_status: statuses.get(item.id) } : item));
-      } catch { terminal = true; /* AI failure leaves directory navigation usable. */ }
-      finally { running = false; schedule(terminal ? 30000 : 5000); }
-    };
-    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(rows => {
-      rows.forEach(row => { const id = row.target.dataset.cacheEntry; if (row.isIntersecting) visible.add(id); else visible.delete(id); }); schedule(16);
-    });
-    if (observer) document.querySelectorAll('[data-cache-entry]').forEach(row => observer.observe(row));
-    else statusKey.split('|').forEach(id => visible.add(id));
-    schedule(16); window.addEventListener('focus', refresh); window.addEventListener('online', refresh);
-    return () => { active = false; controller.abort(); observer?.disconnect(); clearTimeout(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); };
-  }, [folder, statusKey]);
-
-
-
   const folders = useMemo(() => items.filter(item => item.type === 'folder'), [items]);
   const files = useMemo(() => items.filter(item => item.type === 'file'), [items]);
   const parentFolder = crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
@@ -463,13 +417,11 @@ const Drive = () => {
     return { tabIndex: 0, 'aria-label': `文件 ${item.name}` };
   };
 
-  if (!root || !folder) return <ProductPage><GraphicEmpty title={loadError ? '暂未加载文件' : '正在打开你的云盘'} description={loadError ? undefined : '目录与对象索引加载中。'} action={loadError && <Space>{root && <Button onClick={() => loadFolder(root.id)}>返回根目录</Button>}<Button icon={<ReloadOutlined />} onClick={openRoot}>重新加载</Button></Space>} /></ProductPage>;
+  if (!root || !folder) return <ProductPage><GraphicEmpty title={loadError ? '暂未加载文件' : '正在打开你的云盘'} description={loadError ? undefined : '目录与对象索引加载中。'} action={loadError && <Button icon={<ReloadOutlined />} onClick={openRoot}>重新加载</Button>} /></ProductPage>;
   return <ProductPage accent="var(--lime)"><Workspace>
     <PageHeader title="我的云盘" action={<ActionGroup><Button icon={<ImportOutlined />} onClick={openShareImport}>导入分享</Button><Button icon={<FolderAddOutlined />} onClick={() => setCreateOpen(true)}>新建目录</Button><Upload multiple showUploadList={false} beforeUpload={handleUpload}><Button type="primary" icon={<UploadOutlined />}>上传文件</Button></Upload></ActionGroup>} />
-    {checking && <span role="status">正在确认目录内容</span>}
-    {loadError && <span role="status">显示上次保存的目录内容，联网后重新确认</span>}
     <DirectoryRow aria-label="目录导航"><Tooltip title="返回上级目录"><Button aria-label="返回上级目录" icon={<LeftOutlined />} disabled={!parentFolder} onClick={() => parentFolder && loadFolder(parentFolder.id)} /></Tooltip><FolderRow>{crumbs.map((item, index) => <React.Fragment key={item.id}>{index > 0 && <CrumbSeparator aria-hidden="true" />}<li><FolderCrumb type="button" aria-current={item.id === folder ? 'page' : undefined} onClick={() => loadFolder(item.id)}><FolderOutlined />{item.name === '/' ? '根目录' : item.name}</FolderCrumb></li></React.Fragment>)}</FolderRow></DirectoryRow>
-    {items.length === 0 && !loading ? <GraphicEmpty title="这个目录还是空的" description="新建目录或上传第一个文件。" /> : <Table className="editorial-ledger" rowKey="id" columns={columns} dataSource={[...folders, ...files]} loading={loading} pagination={false} tableLayout="fixed" onRow={item => ({ ...rowInteraction(item), 'data-cache-entry': item.type === 'file' ? item.id : undefined })} />}
+    {items.length === 0 && !loading ? <GraphicEmpty title="这个目录还是空的" description="新建目录或上传第一个文件。" /> : <Table className="editorial-ledger" rowKey="id" columns={columns} dataSource={[...folders, ...files]} loading={loading} pagination={false} tableLayout="fixed" onRow={rowInteraction} />}
     {page.has_more && <Button icon={<DownOutlined aria-hidden="true" />} loading={loadingMore} disabled={loading} onClick={() => loadFolder(folder, page.next_cursor)}>加载更多</Button>}
     <Modal open={createOpen} title="新建目录" okText="创建" cancelText="取消" confirmLoading={creatingFolder} onOk={handleCreate} onCancel={() => setCreateOpen(false)}><Input autoFocus aria-label="目录名称" value={folderName} onChange={event => setFolderName(event.target.value)} onPressEnter={handleCreate} placeholder="目录名称" /></Modal>
     <Modal open={Boolean(renameTarget)} title="重命名文件" okText="保存" cancelText="取消" confirmLoading={renaming} onOk={handleRename} onCancel={() => setRenameTarget(null)} destroyOnClose><Input autoFocus aria-label="新文件名" value={renameName} onChange={event => setRenameName(event.target.value)} onPressEnter={handleRename} placeholder="新文件名" /></Modal>

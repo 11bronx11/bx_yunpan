@@ -31,3 +31,21 @@ test('a late thumbnail for an abandoned generation is released without being dis
   expect(old.release).toHaveBeenCalledTimes(1);
   expect(screen.queryByAltText('')).not.toBeInTheDocument();
 });
+
+test('loads a page thumbnail without waiting for visibility and never refreshes on a timer or focus', async () => {
+  jest.useFakeTimers();
+  const originalObserver = global.IntersectionObserver;
+  global.IntersectionObserver = jest.fn(() => ({ observe: jest.fn(), disconnect: jest.fn() }));
+  thumbnail.mockResolvedValue(null);
+  const view = render(<CachedThumbnail file={file} />);
+  try {
+    expect(thumbnail).toHaveBeenCalledTimes(1);
+    expect(global.IntersectionObserver).not.toHaveBeenCalled();
+    await act(async () => {
+      jest.advanceTimersByTime(60000);
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(thumbnail).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); global.IntersectionObserver = originalObserver; jest.useRealTimers(); }
+});

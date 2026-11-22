@@ -87,7 +87,7 @@ export const mutate = async (path, options = {}, key = mutationKey()) => {
     }
     if (valid()) { record.status = 'confirming'; await savePending(userId, record, false, fence, valid); }
     if (error.name === 'AbortError') throw error;
-    const pending = clientError('client.mutation_pending', '操作结果确认中，请勿重复提交');
+    const pending = clientError('client.mutation_pending', '服务失败');
     pending.idempotencyKey = key; pending.pending = true; throw pending;
   }
 };

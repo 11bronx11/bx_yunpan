@@ -3,7 +3,6 @@ import { App, Modal, Skeleton, Tag } from 'antd';
 import { FileTextOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import styled from '@emotion/styled';
 import { getFileAI } from '../services/ai';
-import { subscribeScope } from '../cache/repository';
 
 export const AI_SUMMARY_LIMIT = 240;
 
@@ -109,38 +108,22 @@ const FileSummaryModal = ({ file, open, onClose }) => {
 
   useEffect(() => {
     if (!open || !file?.id) return undefined;
-    let controller; let timer;
+    const controller = new AbortController();
     let active = true;
     setDocument(null);
     setError('');
     setLoading(true);
-    let failed = false;
-    const refresh = async () => {
-      if (!active || window.document.visibilityState === 'hidden') return;
-      clearTimeout(timer); controller?.abort();
-      const current = new AbortController(); controller = current;
-      let delay = 30000;
-      try {
-        const value = await getFileAI(file.id, { signal: current.signal });
-        if (!active || current.signal.aborted) return;
-        setDocument(value); setError(''); failed = false;
-        if (['pending', 'processing'].includes(value.ai_status || value.status)) delay = 5000;
-      } catch (value) {
-        if (!active || current.signal.aborted || value.name === 'AbortError') return;
-        setDocument(null); setError(unavailableMessage);
-        if (!failed) message.error({ key: 'summary-load-error', content: unavailableMessage });
-        failed = true;
-      } finally {
-        if (active && !current.signal.aborted) { setLoading(false); timer = setTimeout(refresh, delay); }
-      }
-    };
-    void refresh();
-    const unsubscribeAI = subscribeScope('ai', file.id, refresh);
-    const unsubscribeFile = subscribeScope('file', file.id, refresh);
-    window.addEventListener('focus', refresh); window.addEventListener('online', refresh); window.document.addEventListener('visibilitychange', refresh);
+    getFileAI(file.id, { signal: controller.signal })
+      .then(value => { if (active) setDocument(value); })
+      .catch(value => {
+        if (!active || value.name === 'AbortError') return;
+        setError(unavailableMessage);
+        message.error({ key: 'summary-load-error', content: value.message === '服务失败' ? value.message : unavailableMessage });
+      })
+      .finally(() => { if (active) setLoading(false); });
     return () => {
-      active = false; clearTimeout(timer); controller?.abort(); unsubscribeAI(); unsubscribeFile();
-      window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); window.document.removeEventListener('visibilitychange', refresh);
+      active = false;
+      controller.abort();
       message.destroy('summary-load-error');
     };
   }, [file?.id, message, open]);

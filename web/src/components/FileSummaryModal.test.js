@@ -43,20 +43,21 @@ test.each(['failed', 'unsupported', 'pending', 'processing', 'indexed'])('unavai
   expect(screen.queryByText(/ai\.vision|重建索引|构建失败|索引队列/)).not.toBeInTheDocument();
 });
 
-test('returning to an open summary confirms newly published AI content', async () => {
+test('returning to an open summary does not request it again', async () => {
   getFileAI.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValue({ status: 'indexed', summary: '刚发布的摘要' });
   render(<App><FileSummaryModal file={{ id: 'publishing-file', name: '记录.txt' }} open onClose={jest.fn()} /></App>);
   await screen.findByText('暂时无法查看AI摘要');
   fireEvent.focus(window);
-  expect(await screen.findByText('刚发布的摘要')).toBeInTheDocument();
+  expect(getFileAI).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('刚发布的摘要')).not.toBeInTheDocument();
 });
 
-test('an open summary removes content when its file is deleted in another view', async () => {
+test('cache notifications do not reload an open summary', async () => {
   getFileAI.mockResolvedValueOnce({ status: 'indexed', summary: '即将删除的文件摘要' })
     .mockRejectedValue({ status: 404 });
   render(<App><FileSummaryModal file={{ id: 'deleted-file', name: '记录.txt' }} open onClose={jest.fn()} /></App>);
   await screen.findByText('即将删除的文件摘要');
   act(() => invalidate('file', 'deleted-file', '2'));
-  await screen.findByText('暂时无法查看AI摘要', { selector: '.ant-message-error span' });
-  expect(screen.queryByText('即将删除的文件摘要')).not.toBeInTheDocument();
+  expect(getFileAI).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('即将删除的文件摘要')).toBeInTheDocument();
 });

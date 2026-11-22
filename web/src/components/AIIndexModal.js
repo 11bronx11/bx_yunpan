@@ -65,6 +65,7 @@ const buildMessageKey = 'index-build';
 // Only known file limitations may explain a failure to the user. Never render
 // task/provider error messages, which can contain internal service details.
 const buildFailureMessage = (...values) => {
+  if (values.some(value => value?.message === '服务失败')) return '服务失败';
   const codes = values.flatMap(value => [
     value?.code,
     value?.error_code,
@@ -118,7 +119,7 @@ const AIIndexModal = ({ file, open, onClose, onStatusChange }) => {
         onStatusChange?.(file.id, null);
         return null;
       }
-      reportLoadError('索引状态加载失败，请稍后重试。');
+      reportLoadError(error.message === '服务失败' ? error.message : '索引状态加载失败，请稍后重试。');
       return null;
     } finally {
       if (!quiet && !signal?.aborted) setLoading(false);
@@ -190,17 +191,6 @@ const AIIndexModal = ({ file, open, onClose, onStatusChange }) => {
       window.clearTimeout(timer);
     };
   }, [activeTaskID, file?.id, message, onStatusChange, open, refreshDocument, reportLoadError]);
-
-  useEffect(() => {
-    if (!open || activeTaskID || !['pending', 'processing'].includes(document?.status)) return undefined;
-    const controller = new AbortController(); let timer; let stopped = false;
-    const refresh = async () => {
-      if (window.document.visibilityState !== 'hidden') await refreshDocument(controller.signal, true);
-      if (!stopped) timer = setTimeout(refresh, 5000);
-    };
-    timer = setTimeout(refresh, 5000);
-    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
-  }, [open, activeTaskID, document?.status, refreshDocument]);
 
   const startReprocess = async () => {
     const controller = view.current;

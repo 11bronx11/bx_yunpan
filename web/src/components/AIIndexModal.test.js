@@ -17,10 +17,13 @@ beforeEach(() => {
 
 afterEach(() => jest.useRealTimers());
 
-test('shows index status load errors at the top and allows refreshing', async () => {
-  getFileAI.mockRejectedValueOnce(new Error('private upstream error')).mockResolvedValueOnce({ ai_status: 'indexed' });
+test.each([
+  ['private upstream error', '索引状态加载失败，请稍后重试。'],
+  ['服务失败', '服务失败'],
+])('shows index status load errors at the top and allows refreshing: %s', async (failure, text) => {
+  getFileAI.mockRejectedValueOnce(new Error(failure)).mockResolvedValueOnce({ ai_status: 'indexed' });
   render(<App><AIIndexModal file={{ id: 'unavailable' }} open onClose={jest.fn()} /></App>);
-  expect(await screen.findByText('索引状态加载失败，请稍后重试。', { selector: '.ant-message-error span' })).toBeVisible();
+  expect(await screen.findByText(text, { selector: '.ant-message-error span' })).toBeVisible();
   expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.queryByText('private upstream error')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '刷新 AI 索引状态' }));

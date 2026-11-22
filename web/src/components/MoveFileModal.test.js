@@ -59,15 +59,17 @@ test('moves a file to a selected directory and disables the current directory', 
 
 const renderPicker = () => render(<AntApp><MoveFileModal open file={{ id: 'file-1', name: 'report.pdf', version: 3 }} root={{ id: 'root', name: '/' }} currentFolderId="current" onCancel={jest.fn()} onMoved={jest.fn()} /></AntApp>);
 
-test('an open destination tree refreshes when another view changes the folder tree', async () => {
+test('an open destination tree keeps its targets when cache or focus events arrive', async () => {
   startCacheSession('move-tree-account');
   const view = renderPicker();
   try {
     await screen.findByText('目标目录');
     getChildren.mockResolvedValue({ items: [{ id: 'new', type: 'folder', name: '同步后的目录' }], page: {} });
     act(() => invalidate('tree', 'move-tree-account', '2'));
-    expect(await screen.findByText('同步后的目录')).toBeInTheDocument();
-    expect(screen.queryByText('目标目录')).not.toBeInTheDocument();
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(getChildren).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('同步后的目录')).not.toBeInTheDocument();
+    expect(screen.getByText('目标目录')).toBeInTheDocument();
   } finally { view.unmount(); endCacheSession(); }
 });
 

@@ -138,13 +138,13 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
       if (response.status === 304 && (!cached?.body || !entries.get(base)?.pages[page]?.body)) {
         delete headers['If-None-Match'];
         response = await conditionalApi(path, { headers, signal: shared.controller.signal });
-        if (response.status === 304) throw new Error('缓存内容缺失，请重新打开目录');
+        if (response.status === 304) throw new Error('服务失败');
       }
       if (!valid(epoch)) { cacheMetrics.late += 1; throw abortError(); }
       const responseEpoch = response.headers.get('X-Cache-Epoch');
       const currentRevision = response.headers.get('X-Scope-Revision');
       if ((!responseEpoch || !revision(currentRevision)) && type === 'ai' && response.status === 200) return response.body;
-      if (!responseEpoch || !revision(currentRevision)) throw new Error('服务端缓存协议尚未就绪');
+      if (!responseEpoch || !revision(currentRevision)) throw new Error('服务失败');
       // A concurrent cold read may already have established this domain's
       // epoch. A request sent without an epoch cannot replace that decision.
       if (!epoch && epochNow() && epochNow() !== responseEpoch) throw abortError();
@@ -204,7 +204,7 @@ export const readWithRevalidation = async options => {
     try { return await readResource(options); }
     catch (error) {
       if (error.name !== 'AbortError' || options.signal?.aborted || generation !== cacheSession.generation) throw error;
-      if (attempt >= 2) throw Object.assign(new Error('内容持续变化，请稍后重试'), { code: 'client.cache_changed' });
+      if (attempt >= 2) throw Object.assign(new Error('服务失败'), { code: 'client.cache_changed' });
     }
   }
 };

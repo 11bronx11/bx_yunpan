@@ -11,16 +11,16 @@ beforeEach(() => jest.clearAllMocks());
 const share = (id, extra = {}) => ({ id, file_id: 'file-1', file_name: `${id}.pdf`, file_available: true, status: 'active', version: 1, created_at: new Date().toISOString(), ...extra });
 const show = () => render(<ConfigProvider theme={{ token: { motion: false } }}><App><Shares /></App></ConfigProvider>);
 
-test.each([403, 404])('revalidation denial (%s) removes a previously displayed share list', async status => {
+test('returning focus does not reload or clear the displayed share list', async () => {
   startCacheSession('denied-share-account');
-  listShares.mockResolvedValueOnce({ items: [share('private')], page: {} }).mockRejectedValue({ status, message: '不可访问' });
+  listShares.mockResolvedValueOnce({ items: [share('private')], page: {} });
   const view = show();
   try {
     await screen.findByText('private.pdf');
     fireEvent.focus(window);
-    await screen.findByText('不可访问', { selector: '.ant-message-error span' });
-    expect(screen.queryByText('private.pdf')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '修改有效期' })).not.toBeInTheDocument();
+    expect(listShares).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('private.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '修改有效期' })).toBeEnabled();
   } finally { view.unmount(); endCacheSession(); }
 });
 

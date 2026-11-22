@@ -78,7 +78,7 @@ const statusMessages = {
   504: '请求处理超时，请稍后重试',
 };
 
-export const errorMessage = (code, status, fallback) => errorMessages[code]
+export const errorMessage = (code, status, fallback) => /^(cache\.|mutation\.|client\.(cache_|mutation_))/.test(code || '') ? '服务失败' : errorMessages[code]
   || statusMessages[status]
   || fallback
   || '请求失败，请稍后重试';
@@ -182,6 +182,7 @@ export const api = async (path, options = {}, retry = true) => {
   try { body = await parseResponse(response); }
   catch (error) {
     if (revision !== sessionRevision) throw sessionChanged();
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase()) && [408, 504].includes(error.status)) error.message = '服务失败';
     throw error;
   }
   if (revision !== sessionRevision) throw sessionChanged();

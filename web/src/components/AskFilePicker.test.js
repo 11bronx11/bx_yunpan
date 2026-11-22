@@ -54,16 +54,46 @@ test('cancel discards changes when reopened and clearing does not silently apply
   expect(apply).toHaveBeenCalledWith([]);
 });
 
-test('enforces 50 files while allowing deselection and continuing an empty scan page', async () => {
+test('allows more than 50 draft files but blocks applying until reduced to 50 or fewer', async () => {
   const selected = Array.from({ length: 50 }, (_, n) => ({ id: String(n), name: `selected-${n}.txt` }));
-  listAskableFiles.mockImplementation(({ cursor }) => Promise.resolve(cursor ? { items: [selected[0], beta] } : { items: [], page: { has_more: true, next_cursor: 'sparse' }, scan_incomplete: true }));
-  render(<AskFilePicker open selected={selected} onApply={jest.fn()} onCancel={jest.fn()} />);
+  listAskableFiles.mockImplementation(({ cursor }) => Promise.resolve(cursor ? { items: [selected[0], alpha, beta] } : { items: [], page: { has_more: true, next_cursor: 'sparse' }, scan_incomplete: true }));
+  const apply = jest.fn();
+  render(<AskFilePicker open selected={selected} onApply={apply} onCancel={jest.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: '加载更多' }));
-  expect(await screen.findByRole('checkbox', { name: /beta.txt/ })).toBeDisabled();
+  const alphaCheckbox = await screen.findByRole('checkbox', { name: /alpha.txt/ });
+  const betaCheckbox = screen.getByRole('checkbox', { name: /beta.txt/ });
+  const applyButton = screen.getByRole('button', { name: '应用选择' });
+  expect(alphaCheckbox).toBeEnabled();
+  expect(betaCheckbox).toBeEnabled();
+  expect(applyButton).toBeEnabled();
+
+  fireEvent.click(alphaCheckbox);
+  expect(alphaCheckbox).toBeChecked();
+  expect(screen.getByText('51', { selector: '.ask-picker-count strong' })).toBeVisible();
+  expect(applyButton).toBeDisabled();
+  fireEvent.click(applyButton);
+  expect(apply).not.toHaveBeenCalled();
+
+  fireEvent.click(betaCheckbox);
+  expect(betaCheckbox).toBeChecked();
+  expect(screen.getByText('52', { selector: '.ask-picker-count strong' })).toBeVisible();
+  expect(applyButton).toBeDisabled();
+  fireEvent.click(applyButton);
+  expect(apply).not.toHaveBeenCalled();
+
+  fireEvent.click(alphaCheckbox);
+  expect(applyButton).toBeDisabled();
+  fireEvent.click(betaCheckbox);
+  expect(applyButton).toBeEnabled();
+  fireEvent.click(applyButton);
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenLastCalledWith(selected);
+
   fireEvent.click(screen.getByRole('checkbox', { name: /selected-0.txt/ }));
-  expect(screen.getByRole('checkbox', { name: /beta.txt/ })).not.toBeDisabled();
-  fireEvent.click(screen.getByRole('checkbox', { name: /beta.txt/ }));
-  await waitFor(() => expect(screen.getByText('最多选择 50 个文件')).toBeVisible());
+  expect(applyButton).toBeEnabled();
+  fireEvent.click(applyButton);
+  expect(apply).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenLastCalledWith(selected.slice(1));
 });
 
 test('loads nested directory filters from the real items and page contract', async () => {
@@ -86,7 +116,7 @@ test('loads nested directory filters from the real items and page contract', asy
   await waitFor(() => expect(screen.getByLabelText('可问答文件')).toHaveAttribute('aria-busy', 'false'));
 });
 
-test('keeps loading rows inactive, ignores an old directory response, and revalidates visited directories', async () => {
+test('keeps loading rows inactive, ignores an old directory response, and reuses visited directories', async () => {
   let resolveSlow;
   getChildren.mockResolvedValue({ items: [{ id: 'slow', name: '慢目录', type: 'folder' }, { id: 'fast', name: '快目录', type: 'folder' }] });
   listAskableFiles.mockImplementation(({ folder_id }) => folder_id === 'slow'
@@ -116,10 +146,10 @@ test('keeps loading rows inactive, ignores an old directory response, and revali
   const callsBeforeReturn = listAskableFiles.mock.calls.length;
   await choose('快目录');
   expect(screen.getByRole('checkbox', { name: /beta.txt/ })).toBeEnabled();
-  expect(listAskableFiles).toHaveBeenCalledTimes(callsBeforeReturn + 1);
+  expect(listAskableFiles).toHaveBeenCalledTimes(callsBeforeReturn);
 });
 
-test('a committed file change refreshes the open picker while preserving its draft', async () => {
+test('cache notifications and returning focus keep the open picker and its draft unchanged', async () => {
   startCacheSession('ask-picker-cache-account');
   listAskableFiles.mockResolvedValueOnce({ items: [alpha] }).mockResolvedValue({ items: [beta] });
   const apply = jest.fn();
@@ -127,8 +157,14 @@ test('a committed file change refreshes the open picker while preserving its dra
   try {
     fireEvent.click(await screen.findByRole('checkbox', { name: /alpha.txt/ }));
     act(() => invalidate('directory', 'changed-folder', '2'));
-    expect(await screen.findByRole('checkbox', { name: /beta.txt/ })).toBeEnabled();
-    expect(screen.queryByRole('checkbox', { name: /alpha.txt/ })).not.toBeInTheDocument();
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(listAskableFiles).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('checkbox', { name: /alpha.txt/ })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /beta.txt/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '应用选择' }));
     expect(apply).toHaveBeenCalledWith([alpha]);
   } finally { view.unmount(); endCacheSession(); }
@@ -143,12 +179,16 @@ test('shows a file list failure as a top message and lets the user retry', async
   expect(await screen.findByRole('checkbox', { name: /alpha.txt/ })).toBeEnabled();
 });
 
-test.each(['root', 'children'])('shows a %s directory failure once as a top message', async source => {
+test.each([
+  ['root', '目录加载失败', '目录暂时无法加载，请重新打开选择文件。'],
+  ['children', '目录加载失败', '目录暂时无法加载，请重新打开选择文件。'],
+  ['root', '服务失败', '服务失败'],
+  ['children', '服务失败', '服务失败'],
+])('shows a %s directory failure once as a top message: %s', async (source, failure, text) => {
   listAskableFiles.mockResolvedValue({ items: [alpha] });
-  if (source === 'root') getRoot.mockRejectedValueOnce(new Error('目录加载失败'));
-  else getChildren.mockRejectedValueOnce(new Error('目录加载失败'));
+  if (source === 'root') getRoot.mockRejectedValueOnce(new Error(failure));
+  else getChildren.mockRejectedValueOnce(new Error(failure));
   render(<App><AskFilePicker open selected={[]} onApply={jest.fn()} onCancel={jest.fn()} /></App>);
-  const text = '目录暂时无法加载，请重新打开选择文件。';
   expect(await screen.findByText(text, { selector: '.ant-message-error span' })).toBeVisible();
   expect(screen.getAllByText(text)).toHaveLength(1);
   expect(screen.queryByText(text, { selector: '.ant-alert-message' })).not.toBeInTheDocument();

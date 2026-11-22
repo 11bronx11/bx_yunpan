@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import Drive from './Drive';
 import { createFolder, deleteFolder, getBreadcrumb, getChildren, getDownloadURL, getPreview, getRoot, renameFile } from '../services/drive';
-import { getFileAI } from '../services/ai';
+import { getFileAI, getFileStatuses } from '../services/ai';
 import { startDownload } from '../utils/download';
 import { endCacheSession, startCacheSession } from '../cache/session';
 import { invalidate } from '../cache/repository';
@@ -32,6 +32,7 @@ jest.mock('../services/share', () => ({
 }));
 jest.mock('../services/ai', () => ({
   getFileAI: jest.fn(),
+  getFileStatuses: jest.fn(),
   reprocessFileAI: jest.fn(),
 }));
 jest.mock('../utils/download', () => ({ startDownload: jest.fn() }));
@@ -44,6 +45,7 @@ beforeEach(() => {
     items: [{ id: 'folder-1', type: 'folder', name: '空目录', version: 2 }],
   });
   deleteFolder.mockResolvedValue(null);
+  getFileStatuses.mockResolvedValue({ items: [] });
 });
 
 test('deletes a folder from the compact row menu after confirmation', async () => {
@@ -280,14 +282,18 @@ test('repeated Enter submits a rename only once while it is pending', async () =
   expect(renameFile).toHaveBeenCalledTimes(1);
 });
 
-test('F08 a cached root, path and list remain visible when confirmation fails offline', async () => {
+test('does not show an unconfirmed stored directory or add offline status text', async () => {
   const offline = new Error('网络连接失败，请检查网络后重试');
   getRoot.mockImplementationOnce(({ onStored }) => { onStored?.({ id: 'root', name: '/', version: '1' }); return Promise.reject(offline); });
   getChildren.mockImplementationOnce((_, { onStored }) => { onStored?.({ items: [{ id: 'stored', type: 'folder', name: '离线保存的目录', version: '1' }] }); return Promise.reject(offline); });
   getBreadcrumb.mockImplementationOnce((_, { onStored }) => { onStored?.({ items: [{ id: 'root', name: '/' }] }); return Promise.reject(offline); });
   renderDrive();
-  expect(await screen.findByRole('row', { name: '进入目录 离线保存的目录' })).toBeInTheDocument();
-  expect(await screen.findByText('显示上次保存的目录内容，联网后重新确认')).toHaveAttribute('role', 'status');
+  expect(await screen.findByText(offline.message, { selector: '.ant-message-error span' })).toBeVisible();
+  expect(screen.queryByRole('row', { name: '进入目录 离线保存的目录' })).not.toBeInTheDocument();
+  expect(screen.queryByText('显示上次保存的目录内容，联网后重新确认')).not.toBeInTheDocument();
+  expect(screen.queryByText('正在确认目录内容')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '返回根目录' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /重新加载/ })).toBeEnabled();
   expect(screen.queryByText('这个目录还是空的')).not.toBeInTheDocument();
 });
 
@@ -318,19 +324,21 @@ test('revalidating the first page preserves later displayed pages from the same 
   expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument();
 });
 
-test('an offline stored first page restores its own pagination state', async () => {
+test('an unconfirmed stored first page stays hidden and retry loads a confirmed page', async () => {
   getChildren.mockImplementationOnce((_, { onStored }) => {
-    onStored({ items: [pageFile('stored-first.pdf')], page: { has_more: true, next_cursor: 'stored-next' }, snapshot: { epoch: 'core', children_revision: '1' } });
+    onStored?.({ items: [pageFile('stored-first.pdf')], page: { has_more: true, next_cursor: 'stored-next' }, snapshot: { epoch: 'core', children_revision: '1' } });
     return Promise.reject(new Error('offline'));
   }).mockResolvedValueOnce({ items: [pageFile('stored-last.pdf')], page: { has_more: false }, snapshot: { epoch: 'core', children_revision: '1' } });
   renderDrive();
-  await screen.findByText('stored-first.pdf');
-  fireEvent.click(await screen.findByRole('button', { name: '加载更多' }));
+  await screen.findByText('offline', { selector: '.ant-message-error span' });
+  expect(screen.queryByText('stored-first.pdf')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /重新加载/ }));
   expect(await screen.findByText('stored-last.pdf')).toBeInTheDocument();
-  expect(getChildren).toHaveBeenLastCalledWith('root', expect.objectContaining({ cursor: 'stored-next' }));
+  expect(getChildren).toHaveBeenLastCalledWith('root', expect.objectContaining({ cursor: '' }));
 });
 
-test('a tree-only mutation updates the visible breadcrumb without changing directory revision', async () => {
+test('cache notifications and returning focus do not reload the directory', async () => {
   startCacheSession('tree-listener-account');
   const snapshot = { epoch: 'core', children_revision: '1' };
   getChildren.mockResolvedValue({ items: [pageFile('unchanged.pdf')], page: {}, snapshot });
@@ -340,7 +348,37 @@ test('a tree-only mutation updates the visible breadcrumb without changing direc
   try {
     await screen.findByRole('button', { name: /旧父目录/ });
     act(() => invalidate('tree', 'tree-listener-account', '2'));
-    expect(await screen.findByRole('button', { name: /新父目录/ })).toBeInTheDocument();
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(getChildren).toHaveBeenCalledTimes(1);
+    expect(getBreadcrumb).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /旧父目录/ })).toBeInTheDocument();
     expect(screen.getByText('unchanged.pdf')).toBeInTheDocument();
+  } finally { view.unmount(); endCacheSession(); }
+});
+
+test('loads AI statuses once for each fetched page, including rows outside the viewport', async () => {
+  startCacheSession('page-status-account');
+  const firstFiles = Array.from({ length: 50 }, (_, n) => pageFile(`first-${n}.pdf`));
+  const nextFiles = [pageFile('next.pdf')];
+  let finishFirst;
+  getChildren.mockResolvedValueOnce({ items: firstFiles, page: { has_more: true, next_cursor: 'next' } })
+    .mockResolvedValueOnce({ items: nextFiles, page: { has_more: false } });
+  getFileStatuses.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }))
+    .mockResolvedValueOnce({ items: [{ file_id: 'next.pdf', status: 'indexed' }] });
+  const view = renderDrive();
+  try {
+    await screen.findByText('first-49.pdf');
+    expect(getFileStatuses).toHaveBeenNthCalledWith(1, firstFiles.map(file => file.id), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    await screen.findByText('next.pdf');
+    expect(getFileStatuses).toHaveBeenNthCalledWith(2, ['next.pdf'], expect.any(Object));
+    expect(getFileStatuses.mock.calls[0][1].signal.aborted).toBe(false);
+    await act(async () => finishFirst({ items: firstFiles.map(file => ({ file_id: file.id, status: 'indexed' })) }));
+    fireEvent.focus(window);
+    expect(getFileStatuses).toHaveBeenCalledTimes(2);
   } finally { view.unmount(); endCacheSession(); }
 });
