@@ -65,6 +65,7 @@ func runAIOnlineChecks(t *testing.T, ctx context.Context, base, token, root, a, 
 			return onlineHTTPResult{Err: err}
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", uuid.NewString())
 		if auth != "" {
 			req.Header.Set("Authorization", "Bearer "+auth)
 		}
@@ -79,6 +80,9 @@ func runAIOnlineChecks(t *testing.T, ctx context.Context, base, token, root, a, 
 		out := map[string]any{}
 		if res.StatusCode != 204 {
 			err = json.NewDecoder(res.Body).Decode(&out)
+		}
+		if payload, ok := out["result"].(map[string]any); ok {
+			out = payload
 		}
 		return onlineHTTPResult{res.StatusCode, out, err, time.Since(start)}
 	}
@@ -286,7 +290,7 @@ func runAIOnlineChecks(t *testing.T, ctx context.Context, base, token, root, a, 
 				folder := must(t, call(token, "POST", "/api/v1/folders", map[string]any{"parent_id": root, "name": "online-moved"}, nil), 201)["id"].(string)
 				must(t, call(token, "POST", "/api/v1/files/"+a+"/move", map[string]any{"target_folder_id": folder}, map[string]string{"If-Match": version}), 200)
 			case "delete":
-				must(t, call(token, "DELETE", "/api/v1/files/"+a, nil, map[string]string{"If-Match": version}), 204)
+				must(t, call(token, "DELETE", "/api/v1/files/"+a, nil, map[string]string{"If-Match": version}), 200)
 			}
 			// An unauthorized user racing the same mutations never acquires scope.
 			must(t, call(other, "POST", "/api/v1/ai/ask", ask(a), nil), 409)

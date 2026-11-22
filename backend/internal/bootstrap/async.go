@@ -45,6 +45,8 @@ func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.St
 		s.Registry[k] = d
 	}
 	s.Lease = cfg.Async.Lease
+	s.RecoveryInterval = cfg.Async.RecoveryInterval
+	s.RecoveryBatch = cfg.Async.RecoveryBatch
 	s.RetryBase = cfg.Async.RetryBase
 	s.RetryCap = cfg.Async.RetryCap
 	s.CommitWindow = cfg.Async.CommitWindow

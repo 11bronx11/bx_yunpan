@@ -138,7 +138,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 	}
 	esEndpoint, qdEndpoint := proxy("TEST_SEARCH_ES_ENDPOINT", &esFail, &esGate), proxy("TEST_SEARCH_QDRANT_ENDPOINT", &qdFail, &qdGate)
 	roleDSNs := map[string]string{}
-	for _, kind := range []string{"query", "compute", "commit"} {
+	for _, kind := range []string{"query", "compute", "commit", "cache_source"} {
 		role := "ai_" + kind + "_" + suffix
 		password := uuid.NewString()
 		if err := aidb.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s';GRANT USAGE ON SCHEMA %s TO %s", role, password, aiSchema, role)).Error; err != nil {
@@ -146,7 +146,11 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		// Cleanup runs after online pools close, before the fixture schema drops.
 		t.Cleanup(func() { _ = aidb.Exec("DROP OWNED BY " + role).Error; _ = aidb.Exec("DROP ROLE " + role).Error })
-		if kind == "commit" {
+		if kind == "cache_source" {
+			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_cache_projection_outbox TO %s", aiSchema, role)).Error; err != nil {
+				t.Fatal(err)
+			}
+		} else if kind == "commit" {
 			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %s TO %s", aiSchema, role)).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -189,6 +193,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		bizDSN = u.String()
 		readerDSN.Host = businessFault.Address
 	}
+	t.Setenv("AI_CACHE_SOURCE_DSN", roleDSNs["cache_source"])
 	for key, value := range map[string]string{"POSTGRES_PRIMARY_DSN": bizDSN, "POSTGRES_READONLY_DSN": readerDSN.String(), "ASYNC_CONTROL_DSN": ctrlDSN, "RABBITMQ_URL": os.Getenv("TEST_RABBITMQ_URL"), "S3_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_PUBLIC_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_ACCESS_KEY": os.Getenv("TEST_MINIO_ACCESS_KEY"), "S3_SECRET_KEY": os.Getenv("TEST_MINIO_SECRET_KEY"), "S3_BUCKET": "ai-split-" + suffix, "S3_PUBLIC_PATH_PREFIX": "", "AI_QUERY_DSN": roleDSNs["query"], "AI_COMPUTE_DSN": roleDSNs["compute"], "AI_COMMIT_DSN": roleDSNs["commit"], "AI_ENABLED": "true", "AI_PROVIDER": "fake", "AI_PROFILE_ID": "smoke-" + suffix, "AI_PROJECTION_NAMESPACE": "bx-ai-test-" + suffix, "AI_PROFILE_REVISION": "v1", "ETCD_ENABLED": "true", "ETCD_ENDPOINTS": os.Getenv("TEST_ETCD_ENDPOINT"), "PARSER_WORKER_DIR": "../../parser_worker", "PARSER_REMOTE_ENABLED": "true", "PARSER_SERVICE_TOKEN": uuid.NewString(), "CORE_INTERNAL_SERVICE_TOKEN": uuid.NewString(), "AI_QUERY_SERVICE_TOKEN": uuid.NewString(), "CACHE_ENABLED": "false", "AI_RATE_LIMIT_ENABLED": "false", "POSTGRES_MAX_OPEN_CONNS": "2", "POSTGRES_MAX_IDLE_CONNS": "1", "ASYNC_CONTROL_MAX_OPEN_CONNS": "2", "ASYNC_CONTROL_CRITICAL_CONNS": "1", "ASYNC_WORKER_CONCURRENCY": "1", "ASYNC_BROKER_PREFIX": "bx.ai.test." + suffix, "ASYNC_RETRY_BASE": "100ms", "ASYNC_RETRY_CAP": "1s", "SEARCH_READ_BACKEND": "es_qdrant", "SEARCH_WRITE_BACKENDS": "postgres,es_qdrant", "SEARCH_ES_ENDPOINT": esEndpoint, "SEARCH_QDRANT_ENDPOINT": qdEndpoint, "AI_EMBEDDING_REVISION": "config-v1", "AI_SUMMARY_REVISION": "config-v1", "AI_SUMMARY_PROMPT_VERSION": "overview-v1"} {
 		t.Setenv(key, value)
 	}
@@ -354,6 +359,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Idempotency-Key", uuid.NewString())
+		req.Header.Set("If-Match", "1")
 		res, e := client.Do(req)
 		if e != nil {
 			t.Fatal(e)
@@ -364,7 +370,14 @@ func TestAISplitRealDependencies(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
 		}
 		out := map[string]any{}
-		_ = json.Unmarshal(b, &out)
+		if len(b) > 0 {
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatalf("%s %s: invalid JSON response: %v", method, path, err)
+			}
+		}
+		if payload, ok := out["result"].(map[string]any); ok {
+			return payload
+		}
 		return out
 	}
 	await := func(label string, fn func() bool) {
@@ -587,16 +600,9 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		t.Log("AI PG existing/new connections cut: API and core upload remained usable; original AI task retried and all capabilities recovered")
 
-		// Hold summary-node access until its task is durably scheduled, then cut
-		// every online business SQL pool before allowing AI-local work to proceed.
-		barrier := aidb.WithContext(ctx).Begin()
-		if barrier.Error != nil {
-			t.Fatal(barrier.Error)
-		}
-		defer barrier.Rollback()
-		if err := barrier.Exec("LOCK TABLE ai_summary_nodes IN ACCESS EXCLUSIVE MODE").Error; err != nil {
-			t.Fatal(err)
-		}
+		// Pause only the summary consumer until its task is durably scheduled.
+		// A table-wide lock also blocks unrelated AI work needed for admission.
+		stops["ai-summary-worker"]()
 		isolatedJob := request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", map[string]any{"targets": []string{"summary"}}, 202)
 		isolatedJobID := isolatedJob["job_id"].(string)
 		var summaryTask asynccontrol.Task
@@ -607,9 +613,9 @@ func TestAISplitRealDependencies(t *testing.T) {
 			t.Fatal("summary barrier did not hold execution", summaryTask.State)
 		}
 		businessFault.Cut()
-		if err := barrier.Rollback().Error; err != nil {
-			t.Fatal(err)
-		}
+		stops["ai-summary-worker"] = start("ai-summary-worker", func(c context.Context, v config.Config, l *slog.Logger) error {
+			return RunAISplit(c, v, l, "ai-summary-worker")
+		})
 		await("AI summary completes without business SQL", func() bool {
 			var current asynccontrol.Task
 			return ctrl.First(&current, "id=?", summaryTask.ID).Error == nil && current.State == asynccontrol.Done && current.Outcome == asynccontrol.Succeeded

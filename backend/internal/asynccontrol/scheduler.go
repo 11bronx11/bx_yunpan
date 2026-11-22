@@ -12,14 +12,21 @@ import (
 
 // Reserve only claims a due publisher record. It reserves no execution slot,
 // rotates no owner/priority, and never changes a task's processing state.
-func (s *Store) Reserve(ctx context.Context, queue string, _ ...uuid.UUID) (t Task, ok bool, err error) {
+func (s *Store) Reserve(ctx context.Context, queue string, leader ...uuid.UUID) (t Task, ok bool, err error) {
 	if s.ProtocolVersion == 3 {
-		return s.reserveDirect(ctx, queue)
+		return s.reserveDirect(ctx, queue, leader...)
 	}
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := schedulerFence(tx, leader); err != nil {
+			return err
+		}
 		q := tx.Raw(`SELECT t.* FROM tasks t JOIN task_deliveries d ON d.task_id=t.id AND d.generation=t.dispatch_generation
- WHERE t.protocol_version=2 AND t.state='pending' AND t.queue=? AND d.not_before<=clock_timestamp()
- AND (d.state='pending' OR (d.state='publishing' AND d.lease_until<=clock_timestamp()))
+ WHERE t.protocol_version=2 AND t.state='pending' AND t.queue=? AND d.not_before<=statement_timestamp()
+ AND (d.state='pending' OR (d.state='publishing' AND d.lease_until<=statement_timestamp()))
+ AND ((t.phase='compute' AND t.result_id IS NULL AND t.deadline>statement_timestamp() AND t.attempts<t.max_attempts)
+ OR (t.phase IN ('command','commit') AND (t.commit_deadline IS NULL OR t.commit_deadline>statement_timestamp())
+ AND t.commit_attempts<t.max_commit_attempts AND (t.phase<>'command' OR t.deadline>statement_timestamp()))
+ OR (t.phase='reconcile' AND t.commit_deadline>statement_timestamp()))
  AND t.dispatches<t.max_dispatches ORDER BY d.not_before,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, queue).Scan(&t)
 		if q.Error != nil {
 			return q.Error
@@ -67,16 +74,23 @@ func errorText(err error) string {
 
 // Recovery is limited to expired leases, deadlines and exhausted sends. A
 // confirmed queued notification is left to RabbitMQ until its explicit deadline.
-func (s *Store) Recover(ctx context.Context, limit int) error {
+func (s *Store) Recover(ctx context.Context, limit int, leader ...uuid.UUID) error {
+	if limit <= 0 {
+		return ErrInvalid
+	}
 	if s.ProtocolVersion == 3 {
-		return s.recoverDirect(ctx, limit)
+		return s.recoverDirect(ctx, limit, leader...)
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := schedulerFence(tx, leader); err != nil {
+			return err
+		}
 		var rows []Task
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where(`protocol_version=2 AND
  ((state='running' AND lease_until<=clock_timestamp()) OR
  (state='pending' AND ((result_id IS NULL AND phase='compute' AND (deadline<=clock_timestamp() OR attempts>=max_attempts))
- OR (phase<>'compute' AND (commit_deadline<=clock_timestamp() OR (commit_deadline IS NULL AND deadline<=clock_timestamp())))
+ OR (phase<>'compute' AND (commit_deadline<=clock_timestamp() OR (commit_deadline IS NULL AND deadline<=clock_timestamp())
+ OR (phase<>'reconcile' AND commit_attempts>=max_commit_attempts)))
  OR EXISTS(SELECT 1 FROM task_deliveries d WHERE d.task_id=tasks.id AND d.state IN ('pending','publishing') AND (d.lease_until IS NULL OR d.lease_until<=clock_timestamp()) AND dispatches>=max_dispatches))))`).Order("updated_at,id").Limit(limit).Find(&rows).Error; err != nil {
 			return err
 		}
@@ -121,6 +135,30 @@ func (s *Store) Recover(ctx context.Context, limit int) error {
 		}
 		return nil
 	})
+}
+
+const schedulerModule = "scheduler"
+
+// A shared row lock prevents takeover while a short control transaction is
+// changing tasks. Publisher confirmations remain fenced by the delivery token.
+// Calls without a leader token are retained for administrative/test operations.
+func schedulerFence(tx *gorm.DB, leader []uuid.UUID) error {
+	if len(leader) == 0 {
+		return nil
+	}
+	if len(leader) != 1 || leader[0] == uuid.Nil {
+		return ErrLost
+	}
+	var row struct{ Token uuid.UUID }
+	q := tx.Raw(`SELECT token FROM module_leases WHERE name=? AND token=?
+ AND lease_until>clock_timestamp() FOR SHARE`, schedulerModule, leader[0]).Scan(&row)
+	if q.Error != nil {
+		return q.Error
+	}
+	if q.RowsAffected != 1 {
+		return ErrLost
+	}
+	return nil
 }
 
 // Used exclusively by historical import. Online commands never store a fake

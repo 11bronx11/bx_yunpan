@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -96,16 +97,43 @@ func (r *Relay) Run(ctx context.Context, holder string, minPoll, maxPoll time.Du
 	}, logger)
 }
 
-// RunScheduler is a due-delivery publisher and lease reaper; RabbitMQ owns
-// queue distribution. Concurrent publishers fence individual delivery claims.
+// RunScheduler keeps publication and recovery on one elected scheduler, with
+// independent loops so a slow recovery never serializes normal publication.
 func (s *Store) RunScheduler(ctx context.Context, b *Broker, holder string, logger *slog.Logger) error {
+	if s.RecoveryInterval <= 0 || s.RecoveryBatch <= 0 {
+		return ErrInvalid
+	}
+	return s.RunModule(ctx, schedulerModule, holder, func(live context.Context, token uuid.UUID) error {
+		group, run := errgroup.WithContext(live)
+		group.Go(func() error { return s.runPublisher(run, b, token, logger) })
+		group.Go(func() error { return s.runRecovery(run, token) })
+		return group.Wait()
+	}, logger)
+}
+
+func (s *Store) runRecovery(ctx context.Context, token uuid.UUID) error {
 	for ctx.Err() == nil {
-		if err := s.Recover(ctx, 100); err != nil {
+		// Bound each sweep; even a full batch yields before the next sweep.
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := s.Recover(bounded, s.RecoveryBatch, token)
+		cancel()
+		if err != nil {
 			return err
 		}
+		if !Pause(ctx, s.RecoveryInterval) {
+			break
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Store) runPublisher(ctx context.Context, b *Broker, token uuid.UUID, logger *slog.Logger) error {
+	for ctx.Err() == nil {
 		for _, queue := range WorkQueues() {
 			for range 8 {
-				t, ok, err := s.Reserve(ctx, queue)
+				bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+				t, ok, err := s.Reserve(bounded, queue, token)
+				cancel()
 				if err != nil {
 					return err
 				}

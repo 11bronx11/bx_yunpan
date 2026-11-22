@@ -28,12 +28,15 @@ type Store struct {
 	DB                                                                                     *gorm.DB
 	Registry                                                                               Registry
 	Lease                                                                                  time.Duration
+	RecoveryInterval                                                                       time.Duration
+	RecoveryBatch                                                                          int
+	recoveryTurn                                                                           atomic.Uint64
 	RetryBase, RetryCap                                                                    time.Duration
 	CommitWindow                                                                           time.Duration
 }
 
 func New(db *gorm.DB) *Store {
-	return &Store{ProtocolVersion: 2, MaxAttempts: 12, MaxDispatches: 20, MaxRecoveries: 12, MaxResultSends: 20, DB: db, Registry: CoreRegistry(), Lease: 30 * time.Second, RetryBase: 5 * time.Second, RetryCap: 5 * time.Minute, CommitWindow: 24 * time.Hour}
+	return &Store{ProtocolVersion: 2, MaxAttempts: 12, MaxDispatches: 20, MaxRecoveries: 12, MaxResultSends: 20, DB: db, Registry: CoreRegistry(), Lease: 30 * time.Second, RecoveryInterval: time.Second, RecoveryBatch: 100, RetryBase: 5 * time.Second, RetryCap: 5 * time.Minute, CommitWindow: 24 * time.Hour}
 }
 
 func (s *Store) Ensure(ctx context.Context, spec Spec, source string) (Task, error) {

@@ -40,7 +40,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-迁移文件是 `backend/migrations/NNNNNN_name.{up,down}.sql`（golang-migrate，源码到 000039；控制迁移独立放在 `backend/control-migrations/`，到 000006；AI 迁移在 `backend/ai-migrations/`，到 000013；旧 AI 拆库归档在 `backend/archive-migrations/`）。v3 收缩单独放在 `control-contract-migrations/` 和 `ai-contract-migrations/`，不会随普通 `up` 自动执行。源码版本不代表运行库已经升级：
+迁移文件是 `backend/migrations/NNNNNN_name.{up,down}.sql`（golang-migrate，源码到 000039；控制迁移独立放在 `backend/control-migrations/`，到 000007；AI 迁移在 `backend/ai-migrations/`，到 000013；旧 AI 拆库归档在 `backend/archive-migrations/`）。v3 收缩单独放在 `control-contract-migrations/` 和 `ai-contract-migrations/`，不会随普通 `up` 自动执行。源码版本不代表运行库已经升级：
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version
@@ -110,7 +110,7 @@ v3 切换必须停旧写者，先处理旧已接纳结果，再用 `async-handov
 1. `outbox.AddTyped` 在事实事务内只追加 `outbox_events`，不写 deliveries，旧 V2/search context 开关不再静默丢弃事实事件。
 2. `asynccontrol.Relay` 用同语句快照的 `xmin` 和 `(event_xid,seq)` 索引读取；inbox、冻结计划、任务/来源、投递意图、位点在控制库同事务接管。不能改回只按自增号推进。
 3. 任务契约与预算在 `asynccontrol/model.go`，订阅在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`；共享载荷在 `asyncprotocol`。新增类型要同步这些入口与领域提交函数。
-4. 控制库管理有限计算、发布、提交预算、总期限和执行租约；生命周期为 pending/running/done/stopped，outcome 保存领域结论。MQ 拓扑为 `bx.async.v2.work.<queue>` 和 dead；不声明结果队列，不保留 owner 公平、结果分片、全局写许可或 TTL 重试。并发/prefetch 是每消费者限制。
+4. 控制库管理有限计算、发布、提交预算、总期限和执行租约；生命周期为 pending/running/done/stopped，outcome 保存领域结论。调度器投递与恢复共用 `scheduler` 主租约，只有持有者运行两个独立循环；恢复默认每秒最多处理 100 条，v3 按异常类别轮转扫描。Relay 和维护仍使用各自的模块租约。MQ 拓扑为 `bx.async.v2.work.<queue>` 和 dead；不声明结果队列，不保留 owner 公平、结果分片、全局写许可或 TTL 重试。并发/prefetch 是每消费者限制。
 5. worker 条件领取、续租、保存不可变 checkpoint（保留 token），直接提交领域效果与 receipt，再回报控制库，最后 ACK 工作通知；已接纳结果只恢复提交。预算耗尽后的最后一次恢复只查 receipt，无法证明则保留结果并停止。纯命令使用稳定 receipt 身份，不伪造计算结果。
 6. 领域提交在 upload/objectstore/media 的 `async_commit.go` 或 `async.go`；`asyncjobs.Committer.Apply` 仅组织单任务短事务；`core-command` 由 gc-worker 独立小并发消费，gc-worker 还负责安全位点约束的业务 outbox 留存。事务内不能调用 MinIO。
 7. `storage_operations` 现在保存业务意图/提交结论；旧执行租约与预算只供导入及兼容测试。新启动链不调用旧 dispatcher、taskqueue middleware 或 recovery 巡检。在线业务扫描仅保留 GC 的上传会话到期兜底。

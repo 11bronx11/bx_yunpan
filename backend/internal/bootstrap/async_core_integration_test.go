@@ -93,8 +93,21 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 				}
 			}
 		} else {
-			if err := scoped.Exec(`DO $$ DECLARE r record; BEGIN FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'schema_migrations' LOOP EXECUTE format('CREATE TABLE %I.%I (LIKE public.%I INCLUDING ALL)',current_schema(),r.tablename,r.tablename); END LOOP; END $$`).Error; err != nil {
+			// Apply migrations so fixture-local seed rows (including cache_domains),
+			// constraints and functions exist as they do in a migrated database.
+			paths, err := filepath.Glob("../../migrations/*.up.sql")
+			if err != nil {
 				t.Fatal(err)
+			}
+			sort.Strings(paths)
+			for _, path := range paths {
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := scoped.Exec(string(body)).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			ru, err := url.Parse(os.Getenv("TEST_POSTGRES_READONLY_DSN"))
 			if err != nil {
@@ -238,7 +251,14 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 			t.Fatalf("%s %s: status %d: %s", method, path, response.StatusCode, b)
 		}
 		var result map[string]any
-		_ = json.Unmarshal(b, &result)
+		if len(b) > 0 {
+			if err := json.Unmarshal(b, &result); err != nil {
+				t.Fatalf("%s %s: invalid JSON response: %v", method, path, err)
+			}
+		}
+		if payload, ok := result["result"].(map[string]any); ok {
+			return payload
+		}
 		return result
 	}
 	await := func(label string, fn func() bool) {
@@ -431,14 +451,14 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	// through authorization -> GC I/O -> committed deletion.
 	var canonicalKey string
 	_ = business.Table("file_objects").Select("object_key").Where("id=?", objectID).Scan(&canonicalKey).Error
-	request("DELETE", "/api/v1/files/"+fileID, nil, 204)
+	request("DELETE", "/api/v1/files/"+fileID, nil, 200)
 	var status string
 	_ = business.Table("file_objects").Select("status").Where("id=?", objectID).Scan(&status).Error
 	if status != "ready" {
 		t.Fatal("shared object collected", status)
 	}
 	token = otherToken
-	request("DELETE", "/api/v1/files/"+imported["id"].(string), nil, 204)
+	request("DELETE", "/api/v1/files/"+imported["id"].(string), nil, 200)
 	await("authorized object GC", func() bool {
 		_ = business.Table("file_objects").Select("status").Where("id=?", objectID).Scan(&status).Error
 		return status == "deleted"

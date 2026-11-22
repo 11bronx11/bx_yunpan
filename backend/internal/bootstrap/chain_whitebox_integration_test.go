@@ -25,7 +25,7 @@ func runShareLifecycleRequestChecks(t *testing.T, fileID, shareID, shareKey, imp
 		return
 	}
 	request("GET", "/api/v1/public/shares/content", nil, 200)
-	request("DELETE", "/api/v1/shares/"+shareID, nil, 204)
+	request("DELETE", "/api/v1/shares/"+shareID, nil, 200)
 	request("POST", "/api/v1/public/shares/resolve", map[string]any{"share_key": shareKey}, 404)
 	request("GET", "/api/v1/public/shares/content", nil, 404)
 	setToken(importerToken)
@@ -37,7 +37,7 @@ func runShareLifecycleRequestChecks(t *testing.T, fileID, shareID, shareKey, imp
 	setShareToken(access)
 	expires := time.Now().Add(2 * time.Second).UTC()
 	updated := request("PATCH", "/api/v1/shares/"+id, map[string]any{"version": 1, "expires_at": expires}, 200)
-	if updated["version"] != float64(2) {
+	if updated["version"] != "2" {
 		t.Fatal("share optimistic version did not advance", updated)
 	}
 	request("PATCH", "/api/v1/shares/"+id, map[string]any{"version": 1, "expires_at": nil}, 409)
@@ -189,11 +189,11 @@ func runMultipartRequestChecks(t *testing.T, ctx context.Context, root, ownerTok
 		if quota["reserved_bytes"] != float64(0) || quota["used_logical_bytes"] != float64(len(content)) {
 			t.Fatal("original multipart owner quota", quota)
 		}
-		request("DELETE", "/api/v1/files/"+file, nil, 204)
+		request("DELETE", "/api/v1/files/"+file, nil, 200)
 		setToken(otherToken)
 		otherFile := otherDone["completed_entry_id"].(string)
 		request("GET", "/api/v1/files/"+otherFile+"/download-url", nil, 200)
-		request("DELETE", "/api/v1/files/"+otherFile, nil, 204)
+		request("DELETE", "/api/v1/files/"+otherFile, nil, 200)
 		t.Logf("three real parts in order 3,1,2; incomplete complete=409; repeated ACK=200; conflicting ACK=409; complete replay=202; SHA256 download matched; same-owner duplicate=409; other owner required multipart and reused canonical object after verification; logical quota per owner=%d", len(content))
 	}()
 }

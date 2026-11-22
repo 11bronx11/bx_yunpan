@@ -18,6 +18,8 @@ type Async struct {
 	Concurrency                                                      int
 	ScanInterval                                                     time.Duration
 	ScanBatch                                                        int
+	RecoveryInterval                                                 time.Duration
+	RecoveryBatch                                                    int
 	RetryBase, RetryCap, CommitWindow, OutputSafety, DetailRetention time.Duration
 }
 
@@ -30,7 +32,8 @@ func loadAsync() Async {
 		ControlDSN: env("ASYNC_CONTROL_DSN", ""), BusinessReadDSN: env("POSTGRES_READONLY_DSN", ""),
 		ControlMaxOpen: envInt("ASYNC_CONTROL_MAX_OPEN_CONNS", 8), ControlMaxIdle: envInt("ASYNC_CONTROL_MAX_IDLE_CONNS", 2), CriticalMaxOpen: envInt("ASYNC_CONTROL_CRITICAL_CONNS", 2),
 		RelayRows: envInt("ASYNC_RELAY_ROWS", 200), RelayBytes: envInt("ASYNC_RELAY_BYTES", 1<<20), PollMin: envDuration("ASYNC_POLL_MIN", 100*time.Millisecond), PollMax: envDuration("ASYNC_POLL_MAX", 2*time.Second), Lease: envDuration("ASYNC_LEASE", 30*time.Second),
-		Concurrency:  envInt("ASYNC_WORKER_CONCURRENCY", 2),
+		Concurrency:      envInt("ASYNC_WORKER_CONCURRENCY", 2),
+		RecoveryInterval: envDuration("ASYNC_RECOVERY_INTERVAL", time.Second), RecoveryBatch: envInt("ASYNC_RECOVERY_BATCH", 100),
 		ScanInterval: envDuration("ASYNC_GC_SCAN_INTERVAL", 5*time.Minute), ScanBatch: envInt("ASYNC_GC_SCAN_BATCH", 100), RetryBase: envDuration("ASYNC_RETRY_BASE", 5*time.Second), RetryCap: envDuration("ASYNC_RETRY_CAP", 5*time.Minute), CommitWindow: envDuration("ASYNC_COMMIT_WINDOW", 24*time.Hour), OutputSafety: envDuration("ASYNC_OUTPUT_SAFETY", time.Hour), DetailRetention: envDuration("ASYNC_DETAIL_RETENTION", 7*24*time.Hour),
 	}
 }
@@ -93,10 +96,10 @@ func (a Async) validateRuntime() error {
 		return errors.New("v3 requires an isolated broker prefix")
 	}
 
-	if a.ControlMaxOpen < 1 || a.ControlMaxIdle < 0 || a.ControlMaxIdle > a.ControlMaxOpen || a.CriticalMaxOpen < 1 || a.RelayRows < 1 || a.RelayRows > 2000 || a.RelayBytes < 1024 || a.RelayBytes > 16<<20 || a.Concurrency < 1 || a.Concurrency > 128 || a.ScanBatch < 1 {
+	if a.ControlMaxOpen < 1 || a.ControlMaxIdle < 0 || a.ControlMaxIdle > a.ControlMaxOpen || a.CriticalMaxOpen < 1 || a.RelayRows < 1 || a.RelayRows > 2000 || a.RelayBytes < 1024 || a.RelayBytes > 16<<20 || a.Concurrency < 1 || a.Concurrency > 128 || a.ScanBatch < 1 || a.RecoveryBatch < 1 || a.RecoveryBatch > 2000 {
 		return errors.New("invalid async bounds")
 	}
-	if a.PollMin <= 0 || a.PollMax < a.PollMin || a.Lease < 3*time.Second || a.RetryBase <= 0 || a.RetryCap < a.RetryBase || a.CommitWindow <= 0 || a.OutputSafety < 10*time.Minute || a.ScanInterval <= 0 || a.DetailRetention <= a.CommitWindow {
+	if a.PollMin <= 0 || a.PollMax < a.PollMin || a.Lease < 3*time.Second || a.RetryBase <= 0 || a.RetryCap < a.RetryBase || a.CommitWindow <= 0 || a.OutputSafety < 10*time.Minute || a.ScanInterval <= 0 || a.RecoveryInterval <= 0 || a.DetailRetention <= a.CommitWindow {
 		return errors.New("invalid async time budgets")
 	}
 	if a.MaxAttempts < 1 || a.MaxDispatches < 1 {

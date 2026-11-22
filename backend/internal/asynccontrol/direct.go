@@ -101,11 +101,16 @@ func (s *Store) claimDirect(ctx context.Context, n Notice) (t Task, claimed bool
 	return
 }
 
-func (s *Store) reserveDirect(ctx context.Context, queue string) (t Task, ok bool, err error) {
+func (s *Store) reserveDirect(ctx context.Context, queue string, leader ...uuid.UUID) (t Task, ok bool, err error) {
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := schedulerFence(tx, leader); err != nil {
+			return err
+		}
 		q := tx.Raw(`SELECT * FROM tasks WHERE protocol_version=3 AND state='pending' AND queue=?
- AND dispatch_not_before<=clock_timestamp() AND dispatches<max_dispatches
- AND (dispatch_state='pending' OR (dispatch_state='publishing' AND publish_lease_until<=clock_timestamp()))
+ AND dispatch_not_before<=statement_timestamp() AND dispatches<max_dispatches
+ AND ((phase='execute' AND deadline>statement_timestamp() AND attempts<max_attempts)
+ OR (phase='reconcile' AND receipt_check_deadline>statement_timestamp() AND NOT receipt_check_claimed))
+ AND (dispatch_state='pending' OR (dispatch_state='publishing' AND publish_lease_until<=statement_timestamp()))
  ORDER BY dispatch_not_before,id LIMIT 1 FOR UPDATE SKIP LOCKED`, queue).Scan(&t)
 		if q.Error != nil {
 			return q.Error
@@ -294,42 +299,68 @@ func (s *Store) failDirect(ctx context.Context, t Task, cause error, permanent b
 	})
 }
 
-func (s *Store) recoverDirect(ctx context.Context, limit int) error {
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []Task
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where(`protocol_version=3 AND
- ((state='running' AND lease_until<=clock_timestamp()) OR
- (state='pending' AND ((phase='execute' AND (deadline<=clock_timestamp() OR attempts>=max_attempts))
- OR (phase='reconcile' AND receipt_check_deadline<=clock_timestamp())
- OR (dispatch_state IN ('pending','publishing') AND (publish_lease_until IS NULL OR publish_lease_until<=clock_timestamp()) AND dispatches>=max_dispatches))))`).Order("updated_at,id").Limit(limit).Find(&rows).Error; e != nil {
-			return e
+func (s *Store) recoverDirect(ctx context.Context, limit int, leader ...uuid.UUID) error {
+	// Separate predicates match the partial indexes. Rotate the first category
+	// so one busy category cannot indefinitely starve another at the batch limit.
+	groups := [...]struct{ where, order string }{
+		{"state='running' AND lease_until<=statement_timestamp()", "lease_until,id"},
+		{"state='pending' AND phase='execute' AND deadline<=statement_timestamp()", "deadline,id"},
+		{`state='pending' AND phase='reconcile' AND
+ (receipt_check_deadline<=statement_timestamp() OR receipt_check_deadline IS NULL OR receipt_check_claimed)`, "receipt_check_deadline,id"},
+		{`state='pending' AND ((phase='execute' AND attempts>=max_attempts)
+ OR (dispatch_state IN ('pending','publishing') AND dispatches>=max_dispatches))
+ AND ((phase='execute' AND attempts>=max_attempts) OR publish_lease_until IS NULL OR publish_lease_until<=statement_timestamp())`, "id"},
+	}
+	start := int((s.recoveryTurn.Add(1) - 1) % uint64(len(groups)))
+	for offset := 0; offset < len(groups) && limit > 0; offset++ {
+		group := groups[(start+offset)%len(groups)]
+		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := schedulerFence(tx, leader); err != nil {
+				return err
+			}
+			var rows []Task
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("protocol_version=3").Where(group.where).Order(group.order).Limit(limit).Find(&rows).Error; err != nil {
+				return err
+			}
+			limit -= len(rows)
+			return s.recoverDirectRows(tx, rows)
+		})
+		if err != nil {
+			return err
 		}
-		var now time.Time
-		if e := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; e != nil {
-			return e
-		}
-		for _, t := range rows {
-			if e := s.abandonDirect(tx, t); e != nil {
-				return e
-			}
-			if t.Phase == "reconcile" || t.Attempts >= t.MaxAttempts || !now.Before(t.Deadline) {
-				if e := s.reconcileDirect(tx, &t, now, "lease or budget exhausted"); e != nil {
-					return e
-				}
-				continue
-			}
-			if t.Dispatches >= t.MaxDispatches {
-				if e := s.stopDirect(tx, &t, "publication budget exhausted", now); e != nil {
-					return e
-				}
-				continue
-			}
-			if e := s.retry(tx, &t, now.Add(s.RetryBase), "execution lease expired"); e != nil {
-				return e
-			}
-		}
+	}
+	return nil
+}
+
+func (s *Store) recoverDirectRows(tx *gorm.DB, rows []Task) error {
+	if len(rows) == 0 {
 		return nil
-	})
+	}
+	var now time.Time
+	if e := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; e != nil {
+		return e
+	}
+	for _, t := range rows {
+		if e := s.abandonDirect(tx, t); e != nil {
+			return e
+		}
+		if t.Phase == "reconcile" || t.Attempts >= t.MaxAttempts || !now.Before(t.Deadline) {
+			if e := s.reconcileDirect(tx, &t, now, "lease or budget exhausted"); e != nil {
+				return e
+			}
+			continue
+		}
+		if t.Dispatches >= t.MaxDispatches {
+			if e := s.stopDirect(tx, &t, "publication budget exhausted", now); e != nil {
+				return e
+			}
+			continue
+		}
+		if e := s.retry(tx, &t, now.Add(s.RetryBase), "execution lease expired"); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 func (s *Store) executeDirect(ctx context.Context, t Task, h DirectHandler) (err error) {
