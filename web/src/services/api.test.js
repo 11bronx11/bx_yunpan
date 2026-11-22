@@ -168,3 +168,16 @@ test.each([200, 401])('a late refresh response (%s) cannot replace or expire a n
     expect(fetchMock.mock.calls.filter(([path]) => path === '/old-user')).toHaveLength(1);
   } finally { unsubscribe(); setAccessToken(null); fetchMock.mockRestore(); }
 });
+
+test.each([200, 404])('a late parsed body (%s) is rejected after switching accounts', async status => {
+  let finish;
+  setAccessToken('old-account');
+  const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({ status, ok: status === 200, headers: { get: () => 'application/json' }, json: () => new Promise(resolve => { finish = resolve; }) });
+  try {
+    const pending = api('/old-account-body').catch(error => error);
+    while (!finish) await Promise.resolve();
+    setAccessToken('new-account');
+    finish({ id: 'old-private-file', error: { code: 'drive.not_found' } });
+    expect(await pending).toHaveProperty('name', 'AbortError');
+  } finally { setAccessToken(null); fetchMock.mockRestore(); }
+});

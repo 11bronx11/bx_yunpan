@@ -38,3 +38,28 @@ test('A05 expired confirmation retains the barrier instead of preparing a new wr
   expect(mutationMetrics.unknown).toBe(1);
   expect(storage.pending).toHaveBeenCalled();
 });
+
+test('switching accounts while reading pending writes prevents the old mutation from being sent', async () => {
+  let finish;
+  storage.pending.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  api.mockResolvedValue(success);
+  const pending = mutate('/folders', { method: 'POST', body: '{"name":"old-user"}' }, 'old-key').catch(error => error);
+  while (!finish) await Promise.resolve();
+  endCacheSession(); startCacheSession('new-mutation-account');
+  finish([]);
+  expect(await pending).toHaveProperty('name', 'AbortError');
+  expect(api).not.toHaveBeenCalled();
+  expect(mutationMetrics.unknown).toBe(0);
+});
+
+test('switching accounts during pending-write recovery sends no confirmation under the new account', async () => {
+  let finish;
+  storage.pending.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  api.mockResolvedValue(success);
+  const pending = confirmMutations();
+  while (!finish) await Promise.resolve();
+  endCacheSession(); startCacheSession('new-confirmation-account');
+  finish([{ key: 'old-key' }]);
+  await pending;
+  expect(api).not.toHaveBeenCalled();
+});

@@ -3,6 +3,8 @@ import { App, Button, Modal, Spin, Tree } from 'antd';
 import { DownOutlined, FolderOutlined } from '@ant-design/icons';
 import styled from '@emotion/styled';
 import { getBreadcrumb, getChildren, moveFile } from '../services/drive';
+import { cacheSession } from '../cache/session';
+import { subscribeScope } from '../cache/repository';
 
 const Picker = styled.div`display: grid; gap: 14px; padding-top: 4px;`;
 const TreeShell = styled.div`
@@ -127,6 +129,14 @@ const MoveFileModal = ({ open, file, root, currentFolderId, onCancel, onMoved })
       message.destroy('move-directory-error');
     };
   }, [loadRoot, message, open]);
+
+  useEffect(() => {
+    if (!open || !cacheSession.userId) return undefined;
+    const refresh = () => { if (document.visibilityState !== 'hidden') void loadRoot(); };
+    const unsubscribe = subscribeScope('tree', cacheSession.userId, refresh);
+    window.addEventListener('focus', refresh); window.addEventListener('online', refresh); document.addEventListener('visibilitychange', refresh);
+    return () => { unsubscribe(); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [open, loadRoot]);
 
   const loadTreePage = async (folderId, cursor = '') => {
     const signal = browseRequest.current?.signal;

@@ -82,3 +82,19 @@ test('M06 cold byte misses share a bounded signature follow-up batch', async () 
   expect(JSON.parse(api.mock.calls[1][1].body).items).toHaveLength(2);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+test('a thumbnail requested after a file mutation does not join the obsolete descriptor request', async () => {
+  let finish;
+  api.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ items: [descriptor('current', '/current')] });
+  const old = thumbnail('image').catch(error => error);
+  while (!finish) await pause();
+  invalidateMedia([{ type: 'file', resource_id: 'image' }]);
+  const fresh = thumbnail('image').catch(error => error);
+  finish({ items: [descriptor('obsolete', '/obsolete')] });
+  expect(await old).toHaveProperty('name', 'AbortError');
+  const held = await fresh;
+  expect(held).toHaveProperty('url', 'blob:thumbnail'); held.release?.();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe('/current');
+});

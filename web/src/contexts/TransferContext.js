@@ -5,7 +5,7 @@ import { uploadPolicy } from '../services/uploadPolicy';
 import { uploadRequest } from '../services/uploadRequest';
 import { createUploadSpeedMeter } from '../services/uploadSpeed';
 import { useAuth } from './AuthContext';
-import { invalidate } from '../cache/repository';
+import { broadcastMutation } from '../cache/repository';
 import { cacheSession } from '../cache/session';
 
 const TransferContext = createContext(null);
@@ -18,6 +18,13 @@ const persistedStatuses = new Set(['queued', 'checking', 'uploading', 'pausing',
 const activeStatuses = new Set([...persistedStatuses]);
 const storageKey = userId => `bx-yunpan:uploads:${userId}`;
 const randomId = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const notifyCompletedUpload = (task, userId) => {
+  if (!userId || !task.folderId) return;
+  broadcastMutation({ userId, epoch: task.session?.completed_cache_epoch || cacheSession.epoch,
+    operationId: `upload:${task.session?.id || task.completedFile?.id || task.id}`,
+    affectedScopes: [{ type: 'directory', resource_id: task.folderId, revision: task.session?.completed_directory_revision || '' }],
+  });
+};
 
 const readStoredUploads = userId => {
   try {
@@ -163,7 +170,9 @@ export const TransferProvider = ({ children }) => {
         }));
         if (!mounted || ownerId.current !== nextOwnerId) return;
         hydratedOwner.current = nextOwnerId;
-        restoreUploads([...backendTasks, ...localOnly]);
+        const recovered = [...backendTasks, ...localOnly];
+        recovered.filter(task => task.status === 'completed').forEach(task => notifyCompletedUpload(task, nextOwnerId));
+        restoreUploads(recovered);
       })
       .catch(() => {
         if (!mounted || ownerId.current !== nextOwnerId) return;
@@ -202,7 +211,7 @@ export const TransferProvider = ({ children }) => {
     const next = uploadsRef.current.map(task => {
       if (task.id !== id) return task;
       const updated = { ...task, ...(typeof change === 'function' ? change(task) : change) };
-      if (updated.status === 'completed' && task.status !== 'completed') invalidate('directory', updated.folderId, updated.session?.completed_cache_epoch === cacheSession.epoch ? updated.session?.completed_directory_revision || '' : '');
+      if (updated.status === 'completed' && task.status !== 'completed') notifyCompletedUpload(updated, ownerId.current);
       return updated;
     });
     uploadsRef.current = next;

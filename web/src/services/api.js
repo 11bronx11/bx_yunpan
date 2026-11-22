@@ -177,13 +177,16 @@ export const api = async (path, options = {}, retry = true) => {
     return api(path, options, false);
   }
   if (revision !== sessionRevision) throw sessionChanged();
-  if (responseMode === 'conditional') {
-    if (response.status === 304) return { status: 304, body: null, headers: response.headers };
-    const body = await parseResponse(response);
+  if (responseMode === 'conditional' && response.status === 304) return { status: 304, body: null, headers: response.headers };
+  let body;
+  try { body = await parseResponse(response); }
+  catch (error) {
     if (revision !== sessionRevision) throw sessionChanged();
-    return { status: response.status, body, headers: response.headers };
+    throw error;
   }
-  return parseResponse(response);
+  if (revision !== sessionRevision) throw sessionChanged();
+  if (options.signal?.aborted) throw new DOMException('Request canceled', 'AbortError');
+  return responseMode === 'conditional' ? { status: response.status, body, headers: response.headers } : body;
 };
 
 export const conditionalApi = (path, options = {}) => api(path, { ...options, cache: 'no-store', responseMode: 'conditional' });

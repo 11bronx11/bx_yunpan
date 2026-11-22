@@ -7,26 +7,32 @@ import { invalidateMedia } from './media';
 const entries = new Map();
 const barriers = new Map();
 const listeners = new Map();
+const changeListeners = new Set();
 const inflight = new Map();
 const seenOperations = new Set();
 const abortError = () => new DOMException('Cache request superseded', 'AbortError');
 export const cacheMetrics = { memory: 0, indexedDB: 0, responses200: 0, responses304: 0, late: 0, storageFallback: 0, evictions: 0 };
 const notify = scope => listeners.get(scope)?.forEach(fn => fn());
+const notifyChanges = scopes => changeListeners.forEach(fn => fn(scopes));
+export const subscribeCacheChanges = fn => { changeListeners.add(fn); return () => changeListeners.delete(fn); };
 const barrier = scope => {
   if (!barriers.has(scope)) barriers.set(scope, { minimum: '', generation: 0, force: false });
   return barriers.get(scope);
 };
 onCacheReset((reason, keep, domain) => {
-  if (reason === 'epoch' && domain === 'ai') {
-    inflight.forEach((request, key) => { if (request.domain === 'ai' && request.controller !== keep) { request.controller.abort(); inflight.delete(key); } });
-    entries.forEach((entry, key) => { if (entry.domain === 'ai') entries.delete(key); });
-    barriers.forEach((_, key) => { if (key.startsWith('ai:')) barriers.delete(key); });
+  if (reason === 'epoch') {
+    const belongs = scope => (scope.startsWith('ai:') ? 'ai' : 'core') === domain;
+    inflight.forEach((request, key) => { if (request.domain === domain && request.controller !== keep) { request.controller.abort(); inflight.delete(key); } });
+    entries.forEach((entry, key) => { if (entry.domain === domain) entries.delete(key); });
+    barriers.forEach((_, key) => { if (belongs(key)) barriers.delete(key); });
+    if (domain === 'core') seenOperations.clear();
+    listeners.forEach((set, scope) => { if (belongs(scope)) set.forEach(fn => fn()); });
+    notifyChanges([`${domain}:*`]);
     return;
   }
   inflight.forEach(request => { if (request.controller !== keep) request.controller.abort(); }); inflight.clear();
   entries.clear(); barriers.clear(); seenOperations.clear();
-  if (reason === 'epoch') listeners.forEach(set => set.forEach(fn => fn()));
-  else listeners.clear();
+  listeners.clear(); changeListeners.clear();
 });
 export const subscribeScope = (type, resource, fn) => {
   const scope = scopeKey(type, resource);
@@ -38,24 +44,34 @@ const markInvalid = (type, resource, minimum = '') => {
   const scope = scopeKey(type, resource); const b = barrier(scope);
   if (minimum && !revision(minimum)) return;
   b.minimum = maximum(b.minimum, minimum); b.generation += 1; if (!minimum) b.force = true;
-  const { userId, fence, epoch, generation } = cacheSession;
-  if (!minimum && userId) void storage.removeScope(userId, scope, fence, () => cacheSession.userId === userId && cacheSession.generation === generation);
-  if (minimum && userId && epoch) void storage.saveMinimum(userId, epoch, scope, b.minimum, fence, () => cacheSession.userId === userId && cacheSession.generation === generation);
+  const { userId, fence, generation, ready } = cacheSession;
+  const epoch = cacheSession.epochs[type === 'ai' ? 'ai' : 'core'];
+  const valid = () => cacheSession.userId === userId && cacheSession.generation === generation;
+  const persist = accountFence => {
+    if (!valid()) return;
+    if (!minimum) return storage.removeScope(userId, scope, accountFence, valid);
+    if (epoch) return storage.saveMinimum(userId, epoch, scope, b.minimum, accountFence, valid);
+  };
+  if (userId) { if (fence) void persist(fence); else void ready.then(persist); }
   inflight.forEach(request => { if (request.scope === scope) request.controller.abort(); });
   return scope;
 };
-export const invalidate = (type, resource, minimum = '') => { const scope = markInvalid(type, resource, minimum); if (scope) notify(scope); };
+export const invalidate = (type, resource, minimum = '') => { const scope = markInvalid(type, resource, minimum); if (scope) { notify(scope); notifyChanges([scope]); } };
 export const applyMutation = message => {
   if (!cacheSession.userId || message.userId !== cacheSession.userId) return;
-  if (cacheSession.epoch && message.epoch !== cacheSession.epoch) return;
-  acceptEpoch(message.epoch);
+  // A receipt can predate a rotation, and a peer can already use the new
+  // epoch. Only a read confirms the epoch; either notice still invalidates
+  // its scopes, without comparing numbers from different epochs.
+  const sameEpoch = message.epoch && (!cacheSession.epoch || message.epoch === cacheSession.epoch);
+  if (sameEpoch) acceptEpoch(message.epoch);
   if (message.operationId && seenOperations.has(message.operationId)) return;
   if (message.operationId) { seenOperations.add(message.operationId); if (seenOperations.size > 1000) seenOperations.delete(seenOperations.values().next().value); }
   invalidateMedia(message.affectedScopes);
   // A subscriber may immediately load both children and breadcrumb. Establish
   // every barrier first so a later scope in this bundle cannot abort that load.
-  const affected = new Set((message.affectedScopes || []).map(s => markInvalid(s.type, s.resource_id, s.revision)).filter(Boolean));
+  const affected = new Set((message.affectedScopes || []).map(s => markInvalid(s.type, s.resource_id, sameEpoch ? s.revision : '')).filter(Boolean));
   affected.forEach(notify);
+  if (affected.size) notifyChanges([...affected]);
 };
 let channel;
 if (typeof BroadcastChannel !== 'undefined') {
@@ -83,6 +99,7 @@ const join = (shared, signal, onStored) => new Promise((resolve, reject) => {
 });
 
 export const readResource = ({ type, resource, query = '', page = '', path, signal, onStored }) => {
+  if (signal?.aborted) return Promise.reject(abortError());
   const domain = type === 'ai' ? 'ai' : 'core';
   const epochNow = () => cacheSession.epochs[domain];
   const scope = scopeKey(type, resource);
@@ -96,6 +113,8 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
     const valid = epoch => cacheSession.userId === captured.userId && cacheSession.generation === captured.generation
       && barrier(scope).generation === captured.dirty && (!epoch || epochNow() === epoch) && !shared.controller.signal.aborted;
     shared.promise = (async () => {
+      await cacheSession.ready;
+      if (!valid()) throw abortError();
       let entry = entries.get(base);
       if (entry) cacheMetrics.memory += 1;
       if (!entry) { entry = await storage.read(base, epochNow()); if (entry) cacheMetrics.indexedDB += 1; }
@@ -106,7 +125,7 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
       if (!valid()) throw abortError();
       const b = barrier(scope); b.minimum = maximum(b.minimum, persistedMinimum);
       entry = entries.get(base) || entry;
-      const cached = entry?.pages[page];
+      const cached = !b.force && (!b.minimum || (entry && compare(entry.revision, b.minimum) >= 0)) ? entry?.pages[page] : null;
       if (cached?.body) { shared.stored = cached.body; shared.subscribers.forEach(subscriber => subscriber.onStored?.(cached.body)); }
       const epoch = epochNow();
       const headers = { 'X-Client-Cache-Protocol': '1' };
@@ -175,3 +194,17 @@ export const readResource = ({ type, resource, query = '', page = '', path, sign
 };
 
 export const peekResource = (type, resource, query = '', page = '') => entries.get(`1|${cacheSession.userId}|${scopeKey(type, resource)}|${query}`)?.pages[page]?.body;
+
+// A visible reader may not have mounted its scope subscription yet. A write
+// can supersede that first request, so retry internally while the caller and
+// account are still active. Keep navigation/logout cancellation immediate.
+export const readWithRevalidation = async options => {
+  const generation = cacheSession.generation;
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await readResource(options); }
+    catch (error) {
+      if (error.name !== 'AbortError' || options.signal?.aborted || generation !== cacheSession.generation) throw error;
+      if (attempt >= 2) throw Object.assign(new Error('内容持续变化，请稍后重试'), { code: 'client.cache_changed' });
+    }
+  }
+};

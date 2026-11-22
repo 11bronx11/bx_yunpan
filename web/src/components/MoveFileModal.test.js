@@ -3,6 +3,8 @@ import { App as AntApp } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MoveFileModal from './MoveFileModal';
 import { getBreadcrumb, getChildren, moveFile } from '../services/drive';
+import { endCacheSession, startCacheSession } from '../cache/session';
+import { invalidate } from '../cache/repository';
 
 jest.mock('../services/drive', () => ({
   getBreadcrumb: jest.fn(),
@@ -56,6 +58,18 @@ test('moves a file to a selected directory and disables the current directory', 
 });
 
 const renderPicker = () => render(<AntApp><MoveFileModal open file={{ id: 'file-1', name: 'report.pdf', version: 3 }} root={{ id: 'root', name: '/' }} currentFolderId="current" onCancel={jest.fn()} onMoved={jest.fn()} /></AntApp>);
+
+test('an open destination tree refreshes when another view changes the folder tree', async () => {
+  startCacheSession('move-tree-account');
+  const view = renderPicker();
+  try {
+    await screen.findByText('目标目录');
+    getChildren.mockResolvedValue({ items: [{ id: 'new', type: 'folder', name: '同步后的目录' }], page: {} });
+    act(() => invalidate('tree', 'move-tree-account', '2'));
+    expect(await screen.findByText('同步后的目录')).toBeInTheDocument();
+    expect(screen.queryByText('目标目录')).not.toBeInTheDocument();
+  } finally { view.unmount(); endCacheSession(); }
+});
 
 test('shows a directory load failure at the top and reloads the picker on retry', async () => {
   getChildren.mockRejectedValueOnce(new Error('服务暂时不可用'));

@@ -1,5 +1,19 @@
 # 异步验证入口
 
+## 前端缓存浏览器回归
+
+`frontend-cache-browser.cjs` 只验证当前前端生产构建。脚本在随机本地端口启动确定性的 HTTP 协议夹具，使用 Chromium 的真实 IndexedDB、CacheStorage、BroadcastChannel 和 Web Worker；不会连接开发或部署中的 API、PG、Redis、MQ 或 MinIO。15 个场景覆盖分页/304、刷新持久缓存、跨标签变化、独立路径与世代、离线恢复、404 撤下缓存、未知写回执恢复、秒传通知、目录/问答选择器、分享自然到期、退出及账号隔离。
+
+```bash
+cd web
+npm run build
+cd ..
+CLIENT_CACHE_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright \
+  node deploy/tests/frontend-cache-browser.cjs artifacts/frontend-cache-browser-<唯一标识>
+```
+
+可用 `CLIENT_CACHE_CHROMIUM` 指定浏览器，`FRONTEND_CACHE_WEB_ROOT` 指定构建目录。输出含构建标识、浏览器版本、各场景结果及脱敏请求状态；失败时保存该轮截图和页面文本。使用独立的新输出目录保留失败证据。这里证明前端的协议处理和同步行为，真实后端依赖的集成验证另见 `client-cache-browser.cjs`。
+
 ## 已部署服务的最终黑盒验收
 
 `final-acceptance.mjs` 对实际 `http://127.0.0.1:3000` 发送用户 HTTP 请求，创建带 `final_` 前缀的专属用户，执行上传/下载/分享/AI/竞态、32 并发尖刺与 600 秒浸泡，然后只读核对业务、控制和 AI 数据库。它使用现有 `bx-yunpan` Docker 服务；不创建隔离部署，不切换协议或修改配置，不清理测试数据。请只在允许测试账号、有限并发和模型调用的环境运行。

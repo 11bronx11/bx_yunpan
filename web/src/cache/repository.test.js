@@ -1,7 +1,7 @@
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import { conditionalApi } from '../services/api';
 import { storage } from './database';
-import { cacheSession, endCacheSession, startCacheSession } from './session';
+import { acceptEpoch, cacheSession, endCacheSession, startCacheSession } from './session';
 import { applyMutation, invalidate, peekResource, readResource, subscribeScope } from './repository';
 
 jest.mock('../services/api', () => ({ conditionalApi: jest.fn(), api: jest.fn() }));
@@ -194,4 +194,93 @@ test('one mutation establishes directory and tree barriers before a subscriber r
     ] });
     expect(await reloaded).toBe('confirmed');
   } finally { unsubscribe(); }
+});
+
+test('core epoch rotation preserves an independent AI request and cached representation', async () => {
+  conditionalApi.mockResolvedValueOnce(response()); await readResource(request());
+  const ai = { type: 'ai', resource: 'file', path: '/ai' };
+  conditionalApi.mockResolvedValueOnce(response('4', 200, 'ai-epoch', { summary: 'retained' }));
+  await readResource(ai);
+  let finish;
+  conditionalApi.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const pending = readResource(ai).catch(error => error);
+  while (!finish) await pause();
+  acceptEpoch('new-core-epoch');
+  expect(conditionalApi.mock.calls[2][1].signal.aborted).toBe(false);
+  finish(response('4', 304, 'ai-epoch'));
+  expect(await pending).toHaveProperty('summary', 'retained');
+});
+
+test('a write receipt from another epoch forces revalidation without importing its numeric floor', async () => {
+  conditionalApi.mockResolvedValueOnce(response()); await readResource(request());
+  const changed = jest.fn(); const unsubscribe = subscribeScope('directory', 'folder', changed);
+  try {
+    applyMutation({ userId: cacheSession.userId, epoch: 'rotated-epoch', operationId: 'rotated-write', affectedScopes: [{ type: 'directory', resource_id: 'folder', revision: '99' }] });
+    expect(changed).toHaveBeenCalledTimes(1);
+    conditionalApi.mockResolvedValueOnce(response('2', 200, 'rotated-epoch'));
+    await readResource(request());
+    expect(conditionalApi.mock.calls[1][1].headers['If-None-Match']).toBeUndefined();
+    expect(conditionalApi.mock.calls[1][1].headers['X-Min-Scope-Revision']).toBeUndefined();
+    expect(cacheSession.epoch).toBe('rotated-epoch');
+  } finally { unsubscribe(); }
+});
+
+test.each(['known', 'unknown'])('stored bodies invalidated by a %s revision are not shown again', async kind => {
+  conditionalApi.mockResolvedValueOnce(response()); await readResource(request());
+  invalidate('directory', 'folder', kind === 'known' ? '2' : '');
+  const onStored = jest.fn();
+  conditionalApi.mockResolvedValueOnce(response('2', 200, 'core-epoch', { items: [{ id: 'new' }] }));
+  await readResource({ ...request(), onStored });
+  expect(onStored).not.toHaveBeenCalled();
+});
+
+test('AI invalidation persists its floor under the AI epoch', async () => {
+  conditionalApi.mockResolvedValueOnce(response()); await readResource(request());
+  conditionalApi.mockResolvedValueOnce(response('4', 200, 'ai-epoch', { summary: 'old' }));
+  await readResource({ type: 'ai', resource: 'file', path: '/ai' });
+  invalidate('ai', 'file', '5');
+  // Queue a transaction behind saveMinimum rather than relying on a timer.
+  await storage.start(cacheSession.userId);
+  expect(await storage.minimum(cacheSession.userId, 'ai-epoch', 'ai:file', cacheSession.fence)).toBe('5');
+});
+
+test('cold reads wait for the account fence before reading durable mutation floors', async () => {
+  const user = `cold-${cacheSession.userId}`;
+  const fence = await storage.start(user);
+  const base = `1|${user}|directory:folder|name_asc:50`;
+  const record = { userId: user, domain: 'core', key: `${base}|core-epoch`, base, epoch: 'core-epoch', revision: '1', pages: { '': { body: { items: [{ id: 'old' }] }, etag: 'old-etag' } }, touched: Date.now(), bytes: 100 };
+  await storage.write(record, fence, () => true);
+  await storage.saveMinimum(user, 'core-epoch', 'directory:folder', '2', fence, () => true);
+  let finish;
+  const delayed = jest.spyOn(storage, 'start').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  startCacheSession(user);
+  const stored = jest.fn();
+  conditionalApi.mockResolvedValueOnce(response('2'));
+  const pending = readResource({ ...request(), onStored: stored });
+  try {
+    await pause(); expect(conditionalApi).not.toHaveBeenCalled();
+    finish(fence);
+    await pending;
+    expect(stored).not.toHaveBeenCalled();
+    expect(conditionalApi.mock.calls[0][1].headers['X-Min-Scope-Revision']).toBe('2');
+    expect(conditionalApi.mock.calls[0][1].headers['If-None-Match']).toBeUndefined();
+  } finally { finish(fence); await pending.catch(() => {}); delayed.mockRestore(); }
+});
+
+test('a peer mutation arriving during session startup persists its floor after the fence is ready', async () => {
+  const user = `startup-${cacheSession.userId}`; const fence = await storage.start(user);
+  let finish;
+  const delayed = jest.spyOn(storage, 'start').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    startCacheSession(user);
+    applyMutation({ userId: user, epoch: 'core-epoch', operationId: 'early-peer-write', affectedScopes: [{ type: 'directory', resource_id: 'folder', revision: '5' }] });
+    finish(fence); await cacheSession.ready; await storage.start(user);
+    expect(await storage.minimum(user, 'core-epoch', 'directory:folder', fence)).toBe('5');
+  } finally { finish(fence); delayed.mockRestore(); }
+});
+
+test('an already canceled read sends no request and creates no abandoned shared rejection', async () => {
+  const controller = new AbortController(); controller.abort();
+  await expect(readResource(request(controller.signal))).rejects.toHaveProperty('name', 'AbortError');
+  await pause(); expect(conditionalApi).not.toHaveBeenCalled();
 });

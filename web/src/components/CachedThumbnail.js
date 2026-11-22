@@ -8,6 +8,7 @@ export default function CachedThumbnail({ file, className }) {
   const epoch = cacheSession.epoch;
   const [url, setURL] = useState(null);
   useEffect(() => {
+    setURL(null);
     let controller; let held; let visible = false;
     const load = async () => {
       if (!visible || document.visibilityState === 'hidden') return;

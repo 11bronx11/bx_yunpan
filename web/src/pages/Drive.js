@@ -5,6 +5,7 @@ import { DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, FolderAdd
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import CachedThumbnail from '../components/CachedThumbnail';
 import { directories } from '../cache/directories';
+import { subscribeScope } from '../cache/repository';
 import { getFileStatuses } from '../services/ai';
 import { cacheSession } from '../cache/session';
 import { useAuth } from '../contexts/AuthContext';
@@ -132,6 +133,7 @@ const Drive = () => {
 
   const loadFolder = useCallback(async function fetchFolder(folderId, cursor = '') {
     const previous = visibleView.current;
+    const previousDisplayed = displayed.current;
     activeFolder.current = folderId;
     if (!cursor && cacheSession.userId && routeRef.current !== folderId) setRoute({ folder: folderId });
     folderRequest.current?.abort();
@@ -146,7 +148,12 @@ const Drive = () => {
         getChildren(folderId, { cursor, limit: 50, signal, onStored: stored => {
           if (!signal.aborted && !cursor) {
             const same = displayed.current?.folderId === folderId && stored.snapshot?.children_revision && displayed.current?.revision === stored.snapshot.children_revision && displayed.current?.epoch === stored.snapshot.epoch;
-            setFolder(folderId); if (!same) setItems(stored.items || []); setChecking(true);
+            setFolder(folderId);
+            if (!same) {
+              setItems(stored.items || []); setPage(stored.page || { has_more: false, next_cursor: '' });
+              displayed.current = { folderId, epoch: stored.snapshot?.epoch, revision: stored.snapshot?.children_revision };
+            }
+            setChecking(true);
           }
         } }),
         cursor ? Promise.resolve(null) : getBreadcrumb(folderId, { signal, onStored: stored => { if (!signal.aborted) setCrumbs(stored.items || []); } }),
@@ -171,10 +178,12 @@ const Drive = () => {
       if (error.status === 403 || error.status === 404) {
         if (previous?.folder && previous.folder !== folderId) {
           setFolder(previous.folder); setItems(previous.items); setCrumbs(previous.crumbs); setPage(previous.page);
+          displayed.current = previousDisplayed;
           activeFolder.current = previous.folder;
           if (cacheSession.userId) setRoute({ folder: previous.folder });
         } else {
-          setItems([]); setCrumbs(rootNode.current ? [rootNode.current] : []); setFolder(null);
+          setItems([]); setPage({ has_more: false, next_cursor: '' }); displayed.current = null;
+          setCrumbs(rootNode.current ? [rootNode.current] : []); setFolder(null);
         }
       }
       if (error.status === 401) logout();
@@ -218,11 +227,20 @@ const Drive = () => {
   useEffect(() => { if (routeFolder && activeFolder.current && activeFolder.current !== routeFolder) void loadFolder(routeFolder); }, [routeFolder, loadFolder]);
   useEffect(() => {
     if (!folder || !cacheSession.userId) return undefined;
-    const refresh = () => { if (document.visibilityState !== 'hidden') void loadFolder(folder); };
+    let active = true; let scheduled = false;
+    const refresh = () => {
+      if (scheduled || document.visibilityState === 'hidden') return;
+      scheduled = true;
+      // A folder mutation can invalidate both the list and its path at once.
+      // Coalesce the two notifications before starting a replacement request.
+      Promise.resolve().then(() => { scheduled = false; if (active) void loadFolder(folder); });
+    };
     const unsubscribe = directories.subscribe(folder, refresh);
+    const unsubscribeTree = subscribeScope('tree', cacheSession.userId, refresh);
     const timer = setInterval(refresh, 30000);
     window.addEventListener('focus', refresh); window.addEventListener('online', refresh);
-    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); };
+    document.addEventListener('visibilitychange', refresh);
+    return () => { active = false; unsubscribe(); unsubscribeTree(); clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, [folder, loadFolder]);
   useEffect(() => {
     if (!cacheSession.userId || !statusKey) return undefined;

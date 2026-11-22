@@ -46,6 +46,7 @@ export default function Shares() {
     } catch (err) {
       if (!controller.signal.aborted && err.code === 'share.cursor_stale') { setQuery(current => ({ status: current.status, cursors: [''], index: 0 })); return; }
       if (!controller.signal.aborted && err.name !== 'AbortError') {
+        if (err.status === 403 || err.status === 404) { setItems([]); setPage({}); setBoundary(null); setEditing(null); }
         const text = err.message || '分享列表加载失败';
         setError(text);
         message.error({ key: 'shares-load-error', content: text });
@@ -70,7 +71,8 @@ export default function Shares() {
     const reload = () => { if (document.visibilityState !== 'hidden') void load(); };
     const unsubscribe = subscribeScope('shares', cacheSession.userId, reload);
     const timer = setInterval(reload, 30000); window.addEventListener('focus', reload); window.addEventListener('online', reload);
-    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', reload); window.removeEventListener('online', reload); };
+    document.addEventListener('visibilitychange', reload);
+    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', reload); window.removeEventListener('online', reload); document.removeEventListener('visibilitychange', reload); };
   }, [load]);
   const changeTab = status => {
     request.current?.abort(); setLoading(true); setItems([]); setPage({}); setError(''); setEditing(null);

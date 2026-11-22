@@ -4,6 +4,7 @@ import { ClearOutlined, FileOutlined, SearchOutlined } from '@ant-design/icons';
 import Input from './IMEInput';
 import { getRoot, getChildren } from '../services/drive';
 import { listAskableFiles } from '../services/ai';
+import { subscribeCacheChanges } from '../cache/repository';
 import './AskFilePicker.css';
 
 // Selection lives independently of the current result page and search query.
@@ -33,8 +34,6 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     const cached = results.current.get(key);
     if (!cursor && cached) {
       setItems(cached.items); setPage(cached.page); setIncomplete(cached.incomplete);
-      setLoading(false); setError('');
-      return;
     }
     setLoading(true); setError('');
     try {
@@ -98,8 +97,8 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     directoryRequests.current.set(node.value, request);
     return request;
   }, [message]);
-  useEffect(() => {
-    if (!open) return undefined;
+  const reloadFolders = useCallback(() => {
+    directoryController.current?.abort();
     const abort = new AbortController();
     directoryController.current = abort;
     directoryRequests.current.clear();
@@ -113,8 +112,26 @@ export default function AskFilePicker({ open, selected, onApply, onCancel }) {
     }).catch(() => {
       if (!abort.signal.aborted) message.error({ key: 'ask-picker-directory-error', content: '目录暂时无法加载，请重新打开选择文件。' });
     });
-    return () => abort.abort();
-  }, [open, loadFolders, message]);
+  }, [loadFolders, message]);
+  useEffect(() => {
+    if (!open) return undefined;
+    reloadFolders();
+    return () => directoryController.current?.abort();
+  }, [open, reloadFolders]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const refresh = (scopes = null) => {
+      if (document.visibilityState === 'hidden' || (scopes?.length && scopes.every(scope => scope.startsWith('ai:')))) return;
+      results.current.clear();
+      if (!scopes || scopes.some(scope => scope.startsWith('tree:') || scope === 'core:*')) reloadFolders();
+      void load();
+    };
+    const visible = () => refresh();
+    const unsubscribe = subscribeCacheChanges(refresh);
+    const timer = setInterval(() => refresh([]), 30000);
+    window.addEventListener('focus', visible); window.addEventListener('online', visible); document.addEventListener('visibilitychange', visible);
+    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', visible); window.removeEventListener('online', visible); document.removeEventListener('visibilitychange', visible); };
+  }, [open, load, reloadFolders]);
   const toggle = file => setDraft(previous => {
     const next = new Map(previous);
     if (next.has(file.id)) next.delete(file.id);

@@ -3,6 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { abortUpload, getUpload, listActiveUploads, uploadFile, waitForUpload } from '../services/drive';
 import { TransferProvider, useTransfers } from './TransferContext';
 import { uploadRequest } from '../services/uploadRequest';
+import { broadcastMutation } from '../cache/repository';
+
+jest.mock('../cache/repository', () => ({ broadcastMutation: jest.fn() }));
 
 jest.mock('../services/uploadRequest', () => ({ uploadRequest: jest.fn() }));
 
@@ -73,6 +76,7 @@ test('keeps completed uploads visible but removes them from refresh storage', as
 
   expect(await screen.findByText('completed:sample.txt:100')).toBeInTheDocument();
   await waitFor(() => expect(localStorage.getItem('bx-yunpan:uploads:user-1')).toBeNull());
+  expect(broadcastMutation).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', affectedScopes: [{ type: 'directory', resource_id: 'folder-1', revision: '' }] }));
 });
 
 test('treats an existing file as skipped instead of failed', async () => {
@@ -210,14 +214,15 @@ test('late progress while draining a pause does not restore the upload speed', a
 });
 
 test('restores a local session omitted from the active list and confirms its completion', async () => {
-  const session = { id: 'finished-session', filename: 'finished.txt', size_bytes: 4, status: 'verifying' };
+  const session = { id: 'finished-session', folder_id: 'folder-1', filename: 'finished.txt', size_bytes: 4, status: 'verifying' };
   localStorage.setItem('bx-yunpan:uploads:user-1', JSON.stringify([{ id: 'finished-task', name: 'finished.txt', size: 4, session }]));
   listActiveUploads.mockResolvedValue({ items: [] });
-  getUpload.mockResolvedValue({ ...session, status: 'completed', completed_entry_id: 'finished-file' });
+  getUpload.mockResolvedValue({ ...session, status: 'completed', completed_entry_id: 'finished-file', completed_cache_epoch: 'core', completed_directory_revision: '9' });
   renderTransfers();
   expect(await screen.findByText('completed:finished.txt:100')).toBeInTheDocument();
   expect(getUpload).toHaveBeenCalledWith(session.id, expect.any(Object));
   await waitFor(() => expect(localStorage.getItem('bx-yunpan:uploads:user-1')).toBeNull());
+  expect(broadcastMutation).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', epoch: 'core', operationId: 'upload:finished-session', affectedScopes: [{ type: 'directory', resource_id: 'folder-1', revision: '9' }] }));
 });
 
 test('keeps local session evidence when its status cannot be read during restoration', async () => {

@@ -45,3 +45,18 @@ test('saving an AI mutation floor preserves core floors and the reverse', async 
   await storage.saveMinimum(userId, core.epoch, 'directory:folder', '6', fence, valid);
   expect(await storage.minimum(userId, ai.epoch, 'ai:file', fence)).toBe('7');
 });
+
+test('a write notice preceding the first persisted body fences a delayed tab', async () => {
+  await storage.saveMinimum(userId, 'core-epoch', 'directory:folder', '5', fence, valid);
+  expect(await storage.write(manifest('3'), fence, valid)).toBe(false);
+  expect(await storage.minimum(userId, 'core-epoch', 'directory:folder', fence)).toBe('5');
+  expect(await storage.write(manifest('5'), fence, valid)).toBe(true);
+});
+
+test('body eviction and an unrelated notice cannot discard a pending scope floor', async () => {
+  const current = manifest('2'); await storage.write(current, fence, valid);
+  await storage.saveMinimum(userId, 'core-epoch', 'directory:folder', '5', fence, valid);
+  await storage.remove(userId, current.base, fence, valid);
+  await storage.saveMinimum(userId, 'core-epoch', 'directory:another', '7', fence, valid);
+  expect(await storage.write(manifest('3'), fence, valid)).toBe(false);
+});

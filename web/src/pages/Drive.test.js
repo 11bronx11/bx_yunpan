@@ -6,6 +6,8 @@ import Drive from './Drive';
 import { createFolder, deleteFolder, getBreadcrumb, getChildren, getDownloadURL, getPreview, getRoot, renameFile } from '../services/drive';
 import { getFileAI } from '../services/ai';
 import { startDownload } from '../utils/download';
+import { endCacheSession, startCacheSession } from '../cache/session';
+import { invalidate } from '../cache/repository';
 
 const mockLogout = jest.fn();
 const mockEnqueueUploads = jest.fn();
@@ -314,4 +316,31 @@ test('revalidating the first page preserves later displayed pages from the same 
   await waitFor(() => expect(getChildren).toHaveBeenCalledTimes(3));
   expect(screen.getByText('last-page.pdf')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument();
+});
+
+test('an offline stored first page restores its own pagination state', async () => {
+  getChildren.mockImplementationOnce((_, { onStored }) => {
+    onStored({ items: [pageFile('stored-first.pdf')], page: { has_more: true, next_cursor: 'stored-next' }, snapshot: { epoch: 'core', children_revision: '1' } });
+    return Promise.reject(new Error('offline'));
+  }).mockResolvedValueOnce({ items: [pageFile('stored-last.pdf')], page: { has_more: false }, snapshot: { epoch: 'core', children_revision: '1' } });
+  renderDrive();
+  await screen.findByText('stored-first.pdf');
+  fireEvent.click(await screen.findByRole('button', { name: '加载更多' }));
+  expect(await screen.findByText('stored-last.pdf')).toBeInTheDocument();
+  expect(getChildren).toHaveBeenLastCalledWith('root', expect.objectContaining({ cursor: 'stored-next' }));
+});
+
+test('a tree-only mutation updates the visible breadcrumb without changing directory revision', async () => {
+  startCacheSession('tree-listener-account');
+  const snapshot = { epoch: 'core', children_revision: '1' };
+  getChildren.mockResolvedValue({ items: [pageFile('unchanged.pdf')], page: {}, snapshot });
+  getBreadcrumb.mockResolvedValueOnce({ items: [{ id: 'root', name: '/' }, { id: 'parent', name: '旧父目录' }] })
+    .mockResolvedValue({ items: [{ id: 'root', name: '/' }, { id: 'parent', name: '新父目录' }] });
+  const view = renderDrive();
+  try {
+    await screen.findByRole('button', { name: /旧父目录/ });
+    act(() => invalidate('tree', 'tree-listener-account', '2'));
+    expect(await screen.findByRole('button', { name: /新父目录/ })).toBeInTheDocument();
+    expect(screen.getByText('unchanged.pdf')).toBeInTheDocument();
+  } finally { view.unmount(); endCacheSession(); }
 });

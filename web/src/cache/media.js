@@ -20,6 +20,8 @@ export const rememberNodes = items => (items || []).forEach(file => { if (file.t
 export const invalidateMedia = scopes => (scopes || []).forEach(scope => {
   if (scope.type !== 'file') return;
   nodeEpochs.set(scope.resource_id, (nodeEpochs.get(scope.resource_id) || 0) + 1);
+  const pending = waiting.get(scope.resource_id);
+  if (pending) { pending.controller.abort(); pending.reject(abort()); waiting.delete(scope.resource_id); }
   nodes.delete(scope.resource_id); descriptions.delete(scope.resource_id);
   capabilities.forEach((_, key) => { if (key.startsWith(`${scope.resource_id}:`)) capabilities.delete(key); });
 });

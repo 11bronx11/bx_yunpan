@@ -8,7 +8,10 @@ const pendingMemory = new Map();
 const fingerprints = new Map();
 export const mutationMetrics = { get unknown() { return pendingMemory.size; } };
 onCacheReset(reason => { if (reason === 'session') { pendingMemory.clear(); fingerprints.clear(); } });
-const pendingRecords = async userId => [...new Map([...(await storage.pending(userId)), ...pendingMemory.values()].map(record => [record.key, record])).values()];
+const pendingRecords = async (userId, valid) => {
+  const saved = await storage.pending(userId);
+  return valid() ? [...new Map([...saved, ...pendingMemory.values()].map(record => [record.key, record])).values()] : [];
+};
 const savePending = async (userId, record, remove, fence, valid) => {
   if (!valid()) return;
   if (remove) { pendingMemory.delete(record.key); fingerprints.delete(record.key); } else pendingMemory.set(record.key, record);
@@ -24,7 +27,8 @@ export const confirmMutations = async () => {
   if (!userId) return [];
   const valid = () => userId === cacheSession.userId && generation === cacheSession.generation;
   const fence = cacheSession.fence || await storage.start(userId);
-  const pending = await pendingRecords(userId);
+  const pending = await pendingRecords(userId, valid);
+  if (!valid()) return [];
   return Promise.all(pending.map(async record => {
     try {
       const result = await api(`/api/v1/operations/${encodeURIComponent(record.key)}`, { cache: 'no-store' });
@@ -46,25 +50,30 @@ export const mutate = async (path, options = {}, key = mutationKey()) => {
   const fingerprint = `${options.method || 'POST'} ${path} ${options.headers?.['If-Match'] || ''} ${options.body || ''}`;
   const encoded = new TextEncoder().encode(fingerprint);
   const digest = window.crypto?.subtle ? Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', encoded))).map(value => value.toString(16).padStart(2, '0')).join('') : null;
-  const pending = await pendingRecords(userId);
+  const pending = await pendingRecords(userId, valid);
+  if (!valid()) throw new DOMException('Session ended', 'AbortError');
   const prior = pending.find(record => digest ? record.fingerprint === digest : fingerprints.get(record.key) === fingerprint);
   if (prior) key = prior.key;
   const record = { key, fingerprint: digest, action: `${options.method || 'POST'} ${path}`, createdAt: prior?.createdAt || Date.now(), status: 'submitting' };
   fingerprints.set(key, fingerprint);
   await savePending(userId, record, false, fence, valid);
   const request = { ...options, cache: 'no-store', headers: { ...options.headers, 'X-Client-Cache-Protocol': '1', 'Idempotency-Key': key } };
+  const send = (target, config) => {
+    if (!valid()) throw new DOMException('Session ended', 'AbortError');
+    return api(target, config);
+  };
   try {
     let result;
-    try { result = await api(path, request); }
+    try { result = await send(path, request); }
     catch (error) {
       if (error.status && error.status < 500 && error.status !== 408) throw error;
       if (!valid()) throw new DOMException('Session ended', 'AbortError');
       record.status = 'confirming'; await savePending(userId, record, false, fence, valid);
-      try { result = await api(`/api/v1/operations/${encodeURIComponent(key)}`, { cache: 'no-store' }); }
+      try { result = await send(`/api/v1/operations/${encodeURIComponent(key)}`, { cache: 'no-store' }); }
       catch (confirmation) {
         if (confirmation.status !== 404) throw confirmation;
         // Not observed is not rejection: one bounded retry uses the SAME Key.
-        result = await api(path, request);
+        result = await send(path, request);
       }
     }
     if (!valid()) throw new DOMException('Session ended', 'AbortError');

@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AskFilePicker from './AskFilePicker';
 import { listAskableFiles } from '../services/ai';
 import { getRoot, getChildren } from '../services/drive';
+import { invalidate } from '../cache/repository';
+import { endCacheSession, startCacheSession } from '../cache/session';
 
 jest.mock('../services/ai', () => ({ listAskableFiles: jest.fn() }));
 jest.mock('../services/drive', () => ({ getRoot: jest.fn(), getChildren: jest.fn() }));
@@ -84,7 +86,7 @@ test('loads nested directory filters from the real items and page contract', asy
   await waitFor(() => expect(screen.getByLabelText('可问答文件')).toHaveAttribute('aria-busy', 'false'));
 });
 
-test('keeps loading rows inactive, ignores an old directory response, and reuses visited directories', async () => {
+test('keeps loading rows inactive, ignores an old directory response, and revalidates visited directories', async () => {
   let resolveSlow;
   getChildren.mockResolvedValue({ items: [{ id: 'slow', name: '慢目录', type: 'folder' }, { id: 'fast', name: '快目录', type: 'folder' }] });
   listAskableFiles.mockImplementation(({ folder_id }) => folder_id === 'slow'
@@ -114,7 +116,22 @@ test('keeps loading rows inactive, ignores an old directory response, and reuses
   const callsBeforeReturn = listAskableFiles.mock.calls.length;
   await choose('快目录');
   expect(screen.getByRole('checkbox', { name: /beta.txt/ })).toBeEnabled();
-  expect(listAskableFiles).toHaveBeenCalledTimes(callsBeforeReturn);
+  expect(listAskableFiles).toHaveBeenCalledTimes(callsBeforeReturn + 1);
+});
+
+test('a committed file change refreshes the open picker while preserving its draft', async () => {
+  startCacheSession('ask-picker-cache-account');
+  listAskableFiles.mockResolvedValueOnce({ items: [alpha] }).mockResolvedValue({ items: [beta] });
+  const apply = jest.fn();
+  const view = render(<AskFilePicker open selected={[]} onApply={apply} onCancel={jest.fn()} />);
+  try {
+    fireEvent.click(await screen.findByRole('checkbox', { name: /alpha.txt/ }));
+    act(() => invalidate('directory', 'changed-folder', '2'));
+    expect(await screen.findByRole('checkbox', { name: /beta.txt/ })).toBeEnabled();
+    expect(screen.queryByRole('checkbox', { name: /alpha.txt/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '应用选择' }));
+    expect(apply).toHaveBeenCalledWith([alpha]);
+  } finally { view.unmount(); endCacheSession(); }
 });
 
 test('shows a file list failure as a top message and lets the user retry', async () => {

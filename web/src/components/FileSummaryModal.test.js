@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { App } from 'antd';
 import FileSummaryModal, { AI_SUMMARY_LIMIT, truncateSummary } from './FileSummaryModal';
 import { getFileAI } from '../services/ai';
+import { invalidate } from '../cache/repository';
 
 jest.mock('../services/ai', () => ({ getFileAI: jest.fn() }));
 
@@ -40,4 +41,22 @@ test.each(['failed', 'unsupported', 'pending', 'processing', 'indexed'])('unavai
   expect(await screen.findByText('暂时无法查看AI摘要')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '管理索引' })).not.toBeInTheDocument();
   expect(screen.queryByText(/ai\.vision|重建索引|构建失败|索引队列/)).not.toBeInTheDocument();
+});
+
+test('returning to an open summary confirms newly published AI content', async () => {
+  getFileAI.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValue({ status: 'indexed', summary: '刚发布的摘要' });
+  render(<App><FileSummaryModal file={{ id: 'publishing-file', name: '记录.txt' }} open onClose={jest.fn()} /></App>);
+  await screen.findByText('暂时无法查看AI摘要');
+  fireEvent.focus(window);
+  expect(await screen.findByText('刚发布的摘要')).toBeInTheDocument();
+});
+
+test('an open summary removes content when its file is deleted in another view', async () => {
+  getFileAI.mockResolvedValueOnce({ status: 'indexed', summary: '即将删除的文件摘要' })
+    .mockRejectedValue({ status: 404 });
+  render(<App><FileSummaryModal file={{ id: 'deleted-file', name: '记录.txt' }} open onClose={jest.fn()} /></App>);
+  await screen.findByText('即将删除的文件摘要');
+  act(() => invalidate('file', 'deleted-file', '2'));
+  await screen.findByText('暂时无法查看AI摘要', { selector: '.ant-message-error span' });
+  expect(screen.queryByText('即将删除的文件摘要')).not.toBeInTheDocument();
 });

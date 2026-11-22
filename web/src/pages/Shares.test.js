@@ -3,12 +3,26 @@ import { App, ConfigProvider } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Shares, { shareStatus } from './Shares';
 import { listShares, revokeShare } from '../services/share';
+import { endCacheSession, startCacheSession } from '../cache/session';
 
 jest.mock('../services/share', () => ({ listShares: jest.fn(), revokeShare: jest.fn(), updateShare: jest.fn() }));
 jest.setTimeout(15000);
 beforeEach(() => jest.clearAllMocks());
 const share = (id, extra = {}) => ({ id, file_id: 'file-1', file_name: `${id}.pdf`, file_available: true, status: 'active', version: 1, created_at: new Date().toISOString(), ...extra });
 const show = () => render(<ConfigProvider theme={{ token: { motion: false } }}><App><Shares /></App></ConfigProvider>);
+
+test.each([403, 404])('revalidation denial (%s) removes a previously displayed share list', async status => {
+  startCacheSession('denied-share-account');
+  listShares.mockResolvedValueOnce({ items: [share('private')], page: {} }).mockRejectedValue({ status, message: '不可访问' });
+  const view = show();
+  try {
+    await screen.findByText('private.pdf');
+    fireEvent.focus(window);
+    await screen.findByText('不可访问', { selector: '.ant-message-error span' });
+    expect(screen.queryByText('private.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '修改有效期' })).not.toBeInTheDocument();
+  } finally { view.unmount(); endCacheSession(); }
+});
 
 test('derives expiration and respects server read-only states', () => {
   expect(shareStatus(share('one', { expires_at: '2026-01-01' }), Date.parse('2026-02-01'))).toBe('expired');

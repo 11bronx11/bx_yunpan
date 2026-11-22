@@ -71,16 +71,11 @@ export const storage = {
           const store = tx.objectStore('fences'); const request = store.get(userId);
           request.onsuccess = () => {
             const row = request.result; if (row?.fence !== fence || !valid()) return;
-            const cached = tx.objectStore('records').index('user').getAll(userId);
-            cached.onsuccess = () => {
-              // No persisted body means a later read cannot send an old ETag.
-              // Keep floors for every retained scope, independently of page LRU.
-              const scopes = new Set(cached.result.map(r => `${r.epoch}|${r.base.split('|')[2]}`));
-              const minima = { ...row.minima };
-              Object.keys(minima).forEach(key => { if (!scopes.has(key)) delete minima[key]; });
-              if (scopes.has(`${epoch}|${scope}`)) minima[`${epoch}|${scope}`] = maximum(minima[`${epoch}|${scope}`], revision);
-              store.put({ ...row, minima });
-            };
+            // Another tab may still be fetching the first body, or a body may
+            // have been evicted. Keep the write barrier independently from
+            // response LRU so that tab cannot later persist an older snapshot.
+            const key = `${epoch}|${scope}`;
+            store.put({ ...row, minima: { ...row.minima, [key]: maximum(row.minima?.[key], revision) } });
           };
           tx.oncomplete = () => resolve(true); tx.onerror = tx.onabort = () => resolve(false);
         });
