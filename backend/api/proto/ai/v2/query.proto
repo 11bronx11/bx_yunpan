@@ -7,6 +7,7 @@ service AIQueryService {
  rpc Ask(AskRequest) returns (AskResponse);
  rpc BatchCapabilities(BatchCapabilitiesRequest) returns (BatchCapabilitiesResponse);
  rpc GetOverview(GetOverviewRequest) returns (OverviewResponse);
+ rpc GetCacheDomain(CacheDomainRequest) returns (CacheDomainResponse);
 }
 message Scope { string mode=1; repeated string file_ids=2; string folder_id=3; bool include_subfolders=4; string snapshot_id=5; }
 message SearchRequest { string grant=1; string query=2; string mode=3; int32 limit=4; repeated string mime_types=5; }
@@ -26,4 +27,8 @@ message BatchCapabilitiesRequest { repeated ObjectRef objects=1; }
 message ObjectCapabilities { ObjectRef object=1; Capabilities capabilities=2; }
 message BatchCapabilitiesResponse { repeated ObjectCapabilities items=1; }
 message GetOverviewRequest { string grant=1; string file_id=2; }
-message OverviewResponse { string file_id=1; Capabilities capabilities=2; string summary=3; repeated string tags=4; string language=5; string preview_kind=6; string preview_state=7; Coverage coverage=8; string model_version=9; string pipeline_version=10; }
+message OverviewResponse { string file_id=1; Capabilities capabilities=2; string summary=3; repeated string tags=4; string language=5; string preview_kind=6; string preview_state=7; Coverage coverage=8; string model_version=9; string pipeline_version=10; ReadCacheEvidence cache_evidence=11; }
+
+message ReadCacheEvidence { string epoch=1; string revision=2; string observed_at=3; string valid_until=4; string identity=5; string object_id=6; string content_generation=7; }
+message CacheDomainRequest {}
+message CacheDomainResponse { string epoch=1; bool conditional_enabled=2; int64 configuration_revision=3; string database_time=4; }

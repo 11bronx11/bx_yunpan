@@ -1,12 +1,17 @@
 import { api, clientError } from './api';
+import { directories } from '../cache/directories';
+import { cacheSession } from '../cache/session';
+import { mutate } from './mutations';
+import { capability } from '../cache/media';
 import { multipartUpload } from './multipartUpload';
 import { uploadRequest } from './uploadRequest';
 import { uploadScheduler } from './uploadScheduler';
 import { hashFile } from './fileHash';
 import { createPollDelay, sleep } from './polling';
 
-export const getRoot = ({ signal } = {}) => api('/api/v1/folders/root', { signal });
-export const getChildren = (folderId, { cursor, limit, sort, signal } = {}) => {
+export const getRoot = ({ signal, onStored } = {}) => cacheSession.userId ? directories.root({ signal, onStored }) : api('/api/v1/folders/root', { signal });
+export const getChildren = (folderId, { cursor, limit, sort, signal, onStored } = {}) => {
+  if (cacheSession.userId) return directories.children(folderId, { cursor, limit, sort, signal, onStored });
   const params = new URLSearchParams();
   if (cursor) params.set('cursor', cursor);
   if (limit) params.set('limit', String(limit));
@@ -14,15 +19,15 @@ export const getChildren = (folderId, { cursor, limit, sort, signal } = {}) => {
   const query = params.toString();
   return api(`/api/v1/folders/${folderId}/children${query ? `?${query}` : ''}`, { signal });
 };
-export const getBreadcrumb = (folderId, { signal } = {}) => api(`/api/v1/folders/${folderId}/breadcrumb`, { signal });
-export const createFolder = (parentId, name) => api('/api/v1/folders', { method: 'POST', body: JSON.stringify({ parent_id: parentId, name }) });
-export const renameFolder = (id, version, name) => api(`/api/v1/folders/${id}`, { method: 'PATCH', headers: { 'If-Match': String(version) }, body: JSON.stringify({ name }) });
-export const deleteFolder = (id, version) => api(`/api/v1/folders/${id}`, { method: 'DELETE', headers: { 'If-Match': String(version) } });
-export const renameFile = (id, version, name) => api(`/api/v1/files/${id}`, { method: 'PATCH', headers: { 'If-Match': String(version) }, body: JSON.stringify({ name }) });
-export const moveFile = (id, version, targetFolderId) => api(`/api/v1/files/${id}/move`, { method: 'POST', headers: { 'If-Match': String(version) }, body: JSON.stringify({ target_folder_id: targetFolderId }) });
-export const deleteFile = (id, version) => api(`/api/v1/files/${id}`, { method: 'DELETE', headers: { 'If-Match': String(version) } });
-export const getDownloadURL = id => api(`/api/v1/files/${id}/download-url`);
-export const getPreview = (id, { signal } = {}) => api(`/api/v1/files/${id}/preview`, { signal });
+export const getBreadcrumb = (folderId, { signal, onStored } = {}) => cacheSession.userId ? directories.breadcrumb(folderId, { signal, onStored }) : api(`/api/v1/folders/${folderId}/breadcrumb`, { signal });
+export const createFolder = (parentId, name) => mutate('/api/v1/folders', { method: 'POST', body: JSON.stringify({ parent_id: parentId, name }) });
+export const renameFolder = (id, version, name) => mutate(`/api/v1/folders/${id}`, { method: 'PATCH', headers: { 'If-Match': String(version) }, body: JSON.stringify({ name }) });
+export const deleteFolder = (id, version) => mutate(`/api/v1/folders/${id}`, { method: 'DELETE', headers: { 'If-Match': String(version) } });
+export const renameFile = (id, version, name) => mutate(`/api/v1/files/${id}`, { method: 'PATCH', headers: { 'If-Match': String(version) }, body: JSON.stringify({ name }) });
+export const moveFile = (id, version, targetFolderId) => mutate(`/api/v1/files/${id}/move`, { method: 'POST', headers: { 'If-Match': String(version) }, body: JSON.stringify({ target_folder_id: targetFolderId }) });
+export const deleteFile = (id, version) => mutate(`/api/v1/files/${id}`, { method: 'DELETE', headers: { 'If-Match': String(version) } });
+export const getDownloadURL = id => cacheSession.userId ? capability(id, 'download') : api(`/api/v1/files/${id}/download-url`);
+export const getPreview = (id, { signal } = {}) => cacheSession.userId ? capability(id, 'preview', { signal }) : api(`/api/v1/files/${id}/preview`, { signal });
 
 const randomId = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 

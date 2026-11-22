@@ -1354,6 +1354,7 @@ type OverviewResponse struct {
 	Coverage        *Coverage              `protobuf:"bytes,8,opt,name=coverage,proto3" json:"coverage,omitempty"`
 	ModelVersion    string                 `protobuf:"bytes,9,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
 	PipelineVersion string                 `protobuf:"bytes,10,opt,name=pipeline_version,json=pipelineVersion,proto3" json:"pipeline_version,omitempty"`
+	CacheEvidence   *ReadCacheEvidence     `protobuf:"bytes,11,opt,name=cache_evidence,json=cacheEvidence,proto3" json:"cache_evidence,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1454,6 +1455,209 @@ func (x *OverviewResponse) GetModelVersion() string {
 func (x *OverviewResponse) GetPipelineVersion() string {
 	if x != nil {
 		return x.PipelineVersion
+	}
+	return ""
+}
+
+func (x *OverviewResponse) GetCacheEvidence() *ReadCacheEvidence {
+	if x != nil {
+		return x.CacheEvidence
+	}
+	return nil
+}
+
+type ReadCacheEvidence struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Epoch             string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Revision          string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	ObservedAt        string                 `protobuf:"bytes,3,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	ValidUntil        string                 `protobuf:"bytes,4,opt,name=valid_until,json=validUntil,proto3" json:"valid_until,omitempty"`
+	Identity          string                 `protobuf:"bytes,5,opt,name=identity,proto3" json:"identity,omitempty"`
+	ObjectId          string                 `protobuf:"bytes,6,opt,name=object_id,json=objectId,proto3" json:"object_id,omitempty"`
+	ContentGeneration string                 `protobuf:"bytes,7,opt,name=content_generation,json=contentGeneration,proto3" json:"content_generation,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ReadCacheEvidence) Reset() {
+	*x = ReadCacheEvidence{}
+	mi := &file_ai_v2_query_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadCacheEvidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadCacheEvidence) ProtoMessage() {}
+
+func (x *ReadCacheEvidence) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_v2_query_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadCacheEvidence.ProtoReflect.Descriptor instead.
+func (*ReadCacheEvidence) Descriptor() ([]byte, []int) {
+	return file_ai_v2_query_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ReadCacheEvidence) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetObservedAt() string {
+	if x != nil {
+		return x.ObservedAt
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetValidUntil() string {
+	if x != nil {
+		return x.ValidUntil
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetIdentity() string {
+	if x != nil {
+		return x.Identity
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetObjectId() string {
+	if x != nil {
+		return x.ObjectId
+	}
+	return ""
+}
+
+func (x *ReadCacheEvidence) GetContentGeneration() string {
+	if x != nil {
+		return x.ContentGeneration
+	}
+	return ""
+}
+
+type CacheDomainRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CacheDomainRequest) Reset() {
+	*x = CacheDomainRequest{}
+	mi := &file_ai_v2_query_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CacheDomainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CacheDomainRequest) ProtoMessage() {}
+
+func (x *CacheDomainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_v2_query_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CacheDomainRequest.ProtoReflect.Descriptor instead.
+func (*CacheDomainRequest) Descriptor() ([]byte, []int) {
+	return file_ai_v2_query_proto_rawDescGZIP(), []int{20}
+}
+
+type CacheDomainResponse struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Epoch                 string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	ConditionalEnabled    bool                   `protobuf:"varint,2,opt,name=conditional_enabled,json=conditionalEnabled,proto3" json:"conditional_enabled,omitempty"`
+	ConfigurationRevision int64                  `protobuf:"varint,3,opt,name=configuration_revision,json=configurationRevision,proto3" json:"configuration_revision,omitempty"`
+	DatabaseTime          string                 `protobuf:"bytes,4,opt,name=database_time,json=databaseTime,proto3" json:"database_time,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CacheDomainResponse) Reset() {
+	*x = CacheDomainResponse{}
+	mi := &file_ai_v2_query_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CacheDomainResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CacheDomainResponse) ProtoMessage() {}
+
+func (x *CacheDomainResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_v2_query_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CacheDomainResponse.ProtoReflect.Descriptor instead.
+func (*CacheDomainResponse) Descriptor() ([]byte, []int) {
+	return file_ai_v2_query_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *CacheDomainResponse) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+func (x *CacheDomainResponse) GetConditionalEnabled() bool {
+	if x != nil {
+		return x.ConditionalEnabled
+	}
+	return false
+}
+
+func (x *CacheDomainResponse) GetConfigurationRevision() int64 {
+	if x != nil {
+		return x.ConfigurationRevision
+	}
+	return 0
+}
+
+func (x *CacheDomainResponse) GetDatabaseTime() string {
+	if x != nil {
+		return x.DatabaseTime
 	}
 	return ""
 }
@@ -1584,7 +1788,7 @@ const file_ai_v2_query_proto_rawDesc = "" +
 	"\x05items\x18\x01 \x03(\v2 .yunpan.ai.v2.ObjectCapabilitiesR\x05items\"C\n" +
 	"\x12GetOverviewRequest\x12\x14\n" +
 	"\x05grant\x18\x01 \x01(\tR\x05grant\x12\x17\n" +
-	"\afile_id\x18\x02 \x01(\tR\x06fileId\"\x81\x03\n" +
+	"\afile_id\x18\x02 \x01(\tR\x06fileId\"\xc9\x03\n" +
 	"\x10OverviewResponse\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12>\n" +
 	"\fcapabilities\x18\x02 \x01(\v2\x1a.yunpan.ai.v2.CapabilitiesR\fcapabilities\x12\x18\n" +
@@ -1596,12 +1800,30 @@ const file_ai_v2_query_proto_rawDesc = "" +
 	"\bcoverage\x18\b \x01(\v2\x16.yunpan.ai.v2.CoverageR\bcoverage\x12#\n" +
 	"\rmodel_version\x18\t \x01(\tR\fmodelVersion\x12)\n" +
 	"\x10pipeline_version\x18\n" +
-	" \x01(\tR\x0fpipelineVersion2\xc8\x02\n" +
+	" \x01(\tR\x0fpipelineVersion\x12F\n" +
+	"\x0ecache_evidence\x18\v \x01(\v2\x1f.yunpan.ai.v2.ReadCacheEvidenceR\rcacheEvidence\"\xef\x01\n" +
+	"\x11ReadCacheEvidence\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x1f\n" +
+	"\vobserved_at\x18\x03 \x01(\tR\n" +
+	"observedAt\x12\x1f\n" +
+	"\vvalid_until\x18\x04 \x01(\tR\n" +
+	"validUntil\x12\x1a\n" +
+	"\bidentity\x18\x05 \x01(\tR\bidentity\x12\x1b\n" +
+	"\tobject_id\x18\x06 \x01(\tR\bobjectId\x12-\n" +
+	"\x12content_generation\x18\a \x01(\tR\x11contentGeneration\"\x14\n" +
+	"\x12CacheDomainRequest\"\xb8\x01\n" +
+	"\x13CacheDomainResponse\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12/\n" +
+	"\x13conditional_enabled\x18\x02 \x01(\bR\x12conditionalEnabled\x125\n" +
+	"\x16configuration_revision\x18\x03 \x01(\x03R\x15configurationRevision\x12#\n" +
+	"\rdatabase_time\x18\x04 \x01(\tR\fdatabaseTime2\x9f\x03\n" +
 	"\x0eAIQueryService\x12C\n" +
 	"\x06Search\x12\x1b.yunpan.ai.v2.SearchRequest\x1a\x1c.yunpan.ai.v2.SearchResponse\x12:\n" +
 	"\x03Ask\x12\x18.yunpan.ai.v2.AskRequest\x1a\x19.yunpan.ai.v2.AskResponse\x12d\n" +
 	"\x11BatchCapabilities\x12&.yunpan.ai.v2.BatchCapabilitiesRequest\x1a'.yunpan.ai.v2.BatchCapabilitiesResponse\x12O\n" +
-	"\vGetOverview\x12 .yunpan.ai.v2.GetOverviewRequest\x1a\x1e.yunpan.ai.v2.OverviewResponseB>Z<github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2;pbv2b\x06proto3"
+	"\vGetOverview\x12 .yunpan.ai.v2.GetOverviewRequest\x1a\x1e.yunpan.ai.v2.OverviewResponse\x12U\n" +
+	"\x0eGetCacheDomain\x12 .yunpan.ai.v2.CacheDomainRequest\x1a!.yunpan.ai.v2.CacheDomainResponseB>Z<github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2;pbv2b\x06proto3"
 
 var (
 	file_ai_v2_query_proto_rawDescOnce sync.Once
@@ -1615,7 +1837,7 @@ func file_ai_v2_query_proto_rawDescGZIP() []byte {
 	return file_ai_v2_query_proto_rawDescData
 }
 
-var file_ai_v2_query_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_ai_v2_query_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_ai_v2_query_proto_goTypes = []any{
 	(*Scope)(nil),                     // 0: yunpan.ai.v2.Scope
 	(*SearchRequest)(nil),             // 1: yunpan.ai.v2.SearchRequest
@@ -1636,11 +1858,14 @@ var file_ai_v2_query_proto_goTypes = []any{
 	(*BatchCapabilitiesResponse)(nil), // 16: yunpan.ai.v2.BatchCapabilitiesResponse
 	(*GetOverviewRequest)(nil),        // 17: yunpan.ai.v2.GetOverviewRequest
 	(*OverviewResponse)(nil),          // 18: yunpan.ai.v2.OverviewResponse
-	(*pb.FileRef)(nil),                // 19: yunpan.core.v1.FileRef
+	(*ReadCacheEvidence)(nil),         // 19: yunpan.ai.v2.ReadCacheEvidence
+	(*CacheDomainRequest)(nil),        // 20: yunpan.ai.v2.CacheDomainRequest
+	(*CacheDomainResponse)(nil),       // 21: yunpan.ai.v2.CacheDomainResponse
+	(*pb.FileRef)(nil),                // 22: yunpan.core.v1.FileRef
 }
 var file_ai_v2_query_proto_depIdxs = []int32{
 	3,  // 0: yunpan.ai.v2.Citation.source_location:type_name -> yunpan.ai.v2.SourceLocation
-	19, // 1: yunpan.ai.v2.SearchHit.file:type_name -> yunpan.core.v1.FileRef
+	22, // 1: yunpan.ai.v2.SearchHit.file:type_name -> yunpan.core.v1.FileRef
 	2,  // 2: yunpan.ai.v2.SearchHit.citations:type_name -> yunpan.ai.v2.Citation
 	4,  // 3: yunpan.ai.v2.SearchResponse.hits:type_name -> yunpan.ai.v2.SearchHit
 	5,  // 4: yunpan.ai.v2.SearchResponse.retrieval:type_name -> yunpan.ai.v2.Retrieval
@@ -1660,19 +1885,22 @@ var file_ai_v2_query_proto_depIdxs = []int32{
 	15, // 18: yunpan.ai.v2.BatchCapabilitiesResponse.items:type_name -> yunpan.ai.v2.ObjectCapabilities
 	12, // 19: yunpan.ai.v2.OverviewResponse.capabilities:type_name -> yunpan.ai.v2.Capabilities
 	6,  // 20: yunpan.ai.v2.OverviewResponse.coverage:type_name -> yunpan.ai.v2.Coverage
-	1,  // 21: yunpan.ai.v2.AIQueryService.Search:input_type -> yunpan.ai.v2.SearchRequest
-	8,  // 22: yunpan.ai.v2.AIQueryService.Ask:input_type -> yunpan.ai.v2.AskRequest
-	14, // 23: yunpan.ai.v2.AIQueryService.BatchCapabilities:input_type -> yunpan.ai.v2.BatchCapabilitiesRequest
-	17, // 24: yunpan.ai.v2.AIQueryService.GetOverview:input_type -> yunpan.ai.v2.GetOverviewRequest
-	7,  // 25: yunpan.ai.v2.AIQueryService.Search:output_type -> yunpan.ai.v2.SearchResponse
-	9,  // 26: yunpan.ai.v2.AIQueryService.Ask:output_type -> yunpan.ai.v2.AskResponse
-	16, // 27: yunpan.ai.v2.AIQueryService.BatchCapabilities:output_type -> yunpan.ai.v2.BatchCapabilitiesResponse
-	18, // 28: yunpan.ai.v2.AIQueryService.GetOverview:output_type -> yunpan.ai.v2.OverviewResponse
-	25, // [25:29] is the sub-list for method output_type
-	21, // [21:25] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	19, // 21: yunpan.ai.v2.OverviewResponse.cache_evidence:type_name -> yunpan.ai.v2.ReadCacheEvidence
+	1,  // 22: yunpan.ai.v2.AIQueryService.Search:input_type -> yunpan.ai.v2.SearchRequest
+	8,  // 23: yunpan.ai.v2.AIQueryService.Ask:input_type -> yunpan.ai.v2.AskRequest
+	14, // 24: yunpan.ai.v2.AIQueryService.BatchCapabilities:input_type -> yunpan.ai.v2.BatchCapabilitiesRequest
+	17, // 25: yunpan.ai.v2.AIQueryService.GetOverview:input_type -> yunpan.ai.v2.GetOverviewRequest
+	20, // 26: yunpan.ai.v2.AIQueryService.GetCacheDomain:input_type -> yunpan.ai.v2.CacheDomainRequest
+	7,  // 27: yunpan.ai.v2.AIQueryService.Search:output_type -> yunpan.ai.v2.SearchResponse
+	9,  // 28: yunpan.ai.v2.AIQueryService.Ask:output_type -> yunpan.ai.v2.AskResponse
+	16, // 29: yunpan.ai.v2.AIQueryService.BatchCapabilities:output_type -> yunpan.ai.v2.BatchCapabilitiesResponse
+	18, // 30: yunpan.ai.v2.AIQueryService.GetOverview:output_type -> yunpan.ai.v2.OverviewResponse
+	21, // 31: yunpan.ai.v2.AIQueryService.GetCacheDomain:output_type -> yunpan.ai.v2.CacheDomainResponse
+	27, // [27:32] is the sub-list for method output_type
+	22, // [22:27] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_ai_v2_query_proto_init() }
@@ -1686,7 +1914,7 @@ func file_ai_v2_query_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ai_v2_query_proto_rawDesc), len(file_ai_v2_query_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

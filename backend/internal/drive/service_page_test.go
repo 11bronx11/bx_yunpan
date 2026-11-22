@@ -11,47 +11,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/ownerepoch"
-	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/httpapi"
 )
-
-func TestFirstPageFallsBackToSnapshotWhenEpochChanges(t *testing.T) {
-	f := seedPageFixture(t)
-	for _, cached := range []bool{false, true} {
-		reader := NewService(f.db)
-		if cached {
-			reader = NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Minute, 8))
-		}
-		changed := false
-		callback := "test:first-page-epoch-race"
-		if err := f.db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
-			if _, ok := tx.Statement.Model.(*ownerepoch.Epoch); !ok || changed {
-				return
-			}
-			changed = true
-			if _, err := ownerepoch.BumpContent(f.db, f.ownerID); err != nil {
-				tx.AddError(err)
-			}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		folders, files, more, cursor, err := reader.ChildrenPage(context.Background(), f.ownerID, f.target.ID, "", 3, "")
-		_ = f.db.Callback().Query().Remove(callback)
-		if !changed || err != nil || !more || cursor == "" || len(folders)+len(files) != 3 {
-			t.Fatalf("cached=%v changed=%v page=%d more=%v cursor=%q err=%v", cached, changed, len(folders)+len(files), more, cursor, err)
-		}
-		if _, _, _, _, err := reader.ChildrenPage(context.Background(), f.ownerID, f.target.ID, cursor, 3, ""); err != nil {
-			t.Fatalf("snapshot cursor: %v", err)
-		}
-	}
-}
 
 func seedPageFixture(t *testing.T) moveFixture {
 	t.Helper()
@@ -130,7 +96,7 @@ func TestChildrenPageVisitsEachVisibleItemInDatabaseOrder(t *testing.T) {
 
 func TestChildrenPageCursorScopeAndEpoch(t *testing.T) {
 	f := seedPageFixture(t)
-	reader := NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Minute, 8))
+	reader := NewService(f.db)
 	pageCursor := func() string {
 		t.Helper()
 		_, _, more, cursor, err := reader.ChildrenPage(context.Background(), f.ownerID, f.target.ID, "", 3, "")
@@ -183,8 +149,8 @@ func TestChildrenPageCursorScopeAndEpoch(t *testing.T) {
 	if _, err := ownerepoch.BumpACL(f.db, f.ownerID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err := reader.ChildrenPage(context.Background(), f.ownerID, f.target.ID, newCursor, 3, ""); !errors.Is(err, ErrCursorStale) {
-		t.Fatalf("ACL epoch: %v", err)
+	if _, _, _, _, err := reader.ChildrenPage(context.Background(), f.ownerID, f.target.ID, newCursor, 3, ""); err != nil {
+		t.Fatalf("unrelated ACL change invalidated directory cursor: %v", err)
 	}
 }
 
@@ -247,7 +213,7 @@ func TestChildrenPageHTTPContract(t *testing.T) {
 	}
 	query := "?limit=3&sort=name_desc&cursor=" + body.Page.NextCursor
 	request(query, http.StatusOK)
-	if _, err := ownerepoch.BumpContent(f.db, f.ownerID); err != nil {
+	if _, err := f.service.Create(f.ownerID, f.target.ID, "invalidate-directory-page"); err != nil {
 		t.Fatal(err)
 	}
 	stale := request(query, http.StatusConflict)

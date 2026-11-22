@@ -4,7 +4,7 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { onSessionExpired } from '../services/api';
 import { restoreUserSession } from '../services/auth';
 
-jest.mock('../services/api', () => ({ onSessionExpired: jest.fn() }));
+jest.mock('../services/api', () => ({ onSessionExpired: jest.fn(), setAccessToken: jest.fn() }));
 jest.mock('../services/auth', () => ({ restoreUserSession: jest.fn(), logoutUser: jest.fn() }));
 
 test('clears the current user when refresh confirms the session has expired', async () => {

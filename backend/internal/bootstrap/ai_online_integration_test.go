@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"sort"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -259,7 +258,7 @@ func runAIOnlineChecks(t *testing.T, ctx context.Context, base, token, root, a, 
 	for _, mutation := range []string{"rename", "move", "delete"} {
 		t.Run("inflight-"+mutation, func(t *testing.T) {
 			file := must(t, call(token, "GET", "/api/v1/files/"+a, nil, nil), 200)
-			version := strconv.FormatInt(int64(file["version"].(float64)), 10)
+			version := fmt.Sprint(file["version"])
 			gate := newOnlineProjectionGate()
 			qdGate.Store(gate)
 			defer func() { gate.open(); qdGate.Store(nil) }()

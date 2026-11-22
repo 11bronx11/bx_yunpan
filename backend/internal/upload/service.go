@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"io"
 	"net/http"
 	"net/url"
@@ -143,7 +144,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 	var mode string
 	var resultID uuid.UUID
 	var started *Session
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		idempotencyLock := "upload:idempotency:" + userID.String() + ":" + input.IdempotencyKey
 		if err := dblock.Transaction(tx, idempotencyLock); err != nil {
 			return err
@@ -228,6 +229,9 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 			if err := tx.Create(&session).Error; err != nil {
 				return err
 			}
+			if err := readversions.Completed(tx, session.ID, userID, input.FolderID); err != nil {
+				return err
+			}
 			mode = "instant"
 			resultID = file.ID
 			return nil
@@ -273,7 +277,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 		return CreateResult{}, err
 	}
 	if mode == "instant" {
-		file, err := s.drive.File(userID, resultID)
+		file, err := s.drive.FileWithContext(ctx, userID, resultID)
 		return CreateResult{Mode: mode, File: &file}, err
 	}
 	return CreateResult{Mode: mode, Upload: started}, nil
@@ -283,7 +287,7 @@ func (s *Service) persistMultipartUploadID(ctx context.Context, operationID, lea
 	if operationID == uuid.Nil || leaseToken == uuid.Nil || strings.TrimSpace(uploadID) == "" {
 		return storageops.ErrInvalidOperation
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		result := tx.Model(&storageops.Operation{}).
 			Where("id = ? AND state = ? AND lease_token = ? AND (storage_upload_id IS NULL OR storage_upload_id = '')", operationID, storageops.StateRunning, leaseToken).
 			Updates(map[string]any{"storage_upload_id": uploadID, "updated_at": time.Now().UTC()})
@@ -368,7 +372,7 @@ func (s *Service) PresignParts(ctx context.Context, userID, sessionID uuid.UUID,
 
 func (s *Service) Complete(ctx context.Context, userID, sessionID uuid.UUID) (Session, error) {
 	var session Session
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", sessionID, userID).Take(&session).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
@@ -431,7 +435,7 @@ func (s *Service) Complete(ctx context.Context, userID, sessionID uuid.UUID) (Se
 }
 
 func (s *Service) Abort(ctx context.Context, userID, sessionID uuid.UUID) error {
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var session Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", sessionID, userID).Take(&session).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -492,7 +496,7 @@ func (s *Service) Expire(ctx context.Context, limit int) (int, error) {
 
 func (s *Service) expireOne(ctx context.Context, sessionID uuid.UUID) (bool, error) {
 	changed := false
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var session Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&session, "id = ?", sessionID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -544,7 +548,7 @@ func (s *Service) Verify(ctx context.Context, sessionID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var locked Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, "id = ?", session.ID).Error; err != nil {
 			return err
@@ -578,6 +582,9 @@ func (s *Service) Verify(ctx context.Context, sessionID uuid.UUID) error {
 			Bucket: session.Bucket, ObjectKey: canonicalKey, Status: "ready", VerifiedAt: &verifiedAt,
 		})
 		if err != nil {
+			return err
+		}
+		if err := readversions.Completed(tx, session.ID, session.UserID, session.FolderID); err != nil {
 			return err
 		}
 		entry, err := s.drive.CreateFile(tx, session.UserID, session.FolderID, object.ID, session.Filename)
@@ -637,7 +644,7 @@ func (s *Service) FailVerification(ctx context.Context, sessionID uuid.UUID, err
 
 func (s *Service) fail(ctx context.Context, sessionID uuid.UUID, errorCode string) error {
 	var session Session
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&session, "id = ?", sessionID).Error; err != nil {
 			return err
 		}
@@ -669,7 +676,7 @@ func (s *Service) fail(ctx context.Context, sessionID uuid.UUID, errorCode strin
 func (s *Service) ensureCanonical(ctx context.Context, session Session, sha256Value string, size int64) (string, error) {
 	canonicalKey := fmt.Sprintf("objects/sha256/%s/%s", sha256Value[:2], sha256Value)
 	var operation storageops.Operation
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var current Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", session.ID).Error; err != nil {
 			return err
@@ -759,7 +766,7 @@ func (s *Service) scheduleStagingDelete(ctx context.Context, session Session) er
 		return nil
 	}
 	var operation storageops.Operation
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var err error
 		operation, err = enqueueStagingDelete(tx, session)
 		return err
@@ -909,7 +916,7 @@ func (s *Service) convergeSucceededOperation(ctx context.Context, operation stor
 	if operation.UploadSessionID == nil {
 		return errors.New("succeeded storage operation has no session")
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var session Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&session, "id = ?", *operation.UploadSessionID).Error; err != nil {
 			return err
@@ -1044,7 +1051,7 @@ func (s *Service) reconcileMultipartCreate(ctx context.Context, operation storag
 	if err := s.persistMultipartUploadID(ctx, operation.ID, leaseToken, uploadID); err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var current Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", session.ID).Error; err != nil {
 			return err
@@ -1148,7 +1155,7 @@ func (s *Service) reconcileMultipartComplete(ctx context.Context, operation stor
 	if err := storageops.MarkSucceededOwned(s.db, operation.ID, leaseToken); err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var current Session
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", session.ID).Error; err != nil {
 			return err

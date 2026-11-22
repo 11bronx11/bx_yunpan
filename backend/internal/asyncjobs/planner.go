@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readprotocol"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,11 +22,12 @@ import (
 )
 
 type Planner struct {
-	AIIntent     func(aiprotocol.Intent) (asynccontrol.Spec, error)
-	Read         *gorm.DB
-	AI, Search   bool
-	GCDelay      time.Duration
-	OutputSafety time.Duration
+	ProtocolVersion int
+	AIIntent        func(aiprotocol.Intent) (asynccontrol.Spec, error)
+	Read            *gorm.DB
+	AI, Search      bool
+	GCDelay         time.Duration
+	OutputSafety    time.Duration
 }
 
 func pack(kind, key, owner, resource string, in asyncprotocol.Input) asynccontrol.Spec {
@@ -44,6 +46,21 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 	var tasks []asynccontrol.Spec
 	db := p.Read.WithContext(ctx)
 	switch e.EventType {
+	case readprotocol.Event:
+		var bundle readprotocol.Bundle
+		if json.Unmarshal(e.Payload, &bundle) != nil || bundle.Validate() != nil || bundle.Source != "core" {
+			return nil, asynccontrol.ErrInvalid
+		}
+		// During a v2 expansion rollout, retain the fact in the source/inbox
+		// without creating a task that requires the v3-only cache worker.
+		// Conditional reads cannot be enabled in v2; activation uses a cold
+		// namespace after all writers and the v3 handover have been audited.
+		if p.ProtocolVersion != 3 {
+			return nil, nil
+		}
+		key := "cache.version.publish:" + e.ID.String()
+		return []asynccontrol.Spec{{Kind: readprotocol.TaskKind, SemanticKey: key, OwnerKey: "cache:" + bundle.Scopes[0].OwnerID.String(), ResourceKey: key, ShardKey: key, Input: json.RawMessage(e.Payload)}}, nil
+
 	case aiprotocol.IntentEvent:
 		if !p.AI {
 			return nil, nil

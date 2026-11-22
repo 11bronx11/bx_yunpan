@@ -40,6 +40,13 @@ func newMoveFixture(t *testing.T) moveFixture {
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)
 	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(4)
+	pool.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
 	tx := db.Begin()
 	if tx.Error != nil {
 		t.Fatalf("begin transaction: %v", tx.Error)

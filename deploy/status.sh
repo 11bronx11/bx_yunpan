@@ -26,7 +26,7 @@ if [[ "$parser_remote_enabled" != "true" && "$parser_remote_enabled" != "false" 
   exit 1
 fi
 
-docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml" --profile app --profile ai --profile ai-split --profile parser --profile distributed --profile redis-split --profile observability --profile search --profile search-external ps
+docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml" --profile app --profile client-cache --profile ai --profile ai-split --profile parser --profile distributed --profile redis-split --profile observability --profile search --profile search-external ps
 
 web_port=$(awk -F= '$1 == "WEB_PORT" {print $2}' "$env_file" | tail -1)
 bind_ip=$(awk -F= '$1 == "APP_BIND_IP" {print $2}' "$env_file" | tail -1)
@@ -39,7 +39,7 @@ probe_ip=$bind_ip
 
 # API has no fixed host port in the scalable profile. Probe every container so
 # one healthy replica cannot hide an unready peer.
-compose=(docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml" --profile app --profile ai --profile ai-split --profile parser --profile distributed --profile redis-split --profile search --profile search-external)
+compose=(docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml" --profile app --profile client-cache --profile ai --profile ai-split --profile parser --profile distributed --profile redis-split --profile search --profile search-external)
 mapfile -t api_ids < <("${compose[@]}" ps -q api)
 api_failures=0
 if ((${#api_ids[@]} == 0)); then
@@ -102,7 +102,10 @@ curl -fsS -o /dev/null -w "web -> storage: HTTP %{http_code}\n" "http://${probe_
 "$deploy_dir/config-check.sh"
 
 # Probe the role metrics endpoints when the distributed profile is active.
-for role in async-control object-worker media-worker gc-worker upload-worker; do
+core_roles=(async-control object-worker media-worker gc-worker upload-worker)
+async_protocol_version=$(awk -F= '$1 == "ASYNC_PROTOCOL_VERSION" {print $2}' "$env_file" | tail -1)
+if [[ ${async_protocol_version:-2} == 3 ]]; then core_roles+=(cache-worker); fi
+for role in "${core_roles[@]}"; do
   mapfile -t role_ids < <("${compose[@]}" ps -q "$role")
   if ((${#role_ids[@]} == 0)); then echo "$role: no running containers" >&2; api_failures=$((api_failures+1)); fi
   for container_id in "${role_ids[@]}"; do

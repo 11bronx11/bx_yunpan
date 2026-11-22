@@ -5,6 +5,8 @@ import { uploadPolicy } from '../services/uploadPolicy';
 import { uploadRequest } from '../services/uploadRequest';
 import { createUploadSpeedMeter } from '../services/uploadSpeed';
 import { useAuth } from './AuthContext';
+import { invalidate } from '../cache/repository';
+import { cacheSession } from '../cache/session';
 
 const TransferContext = createContext(null);
 
@@ -197,7 +199,12 @@ export const TransferProvider = ({ children }) => {
   }, [uploads]);
 
   const updateUpload = useCallback((id, change) => {
-    const next = uploadsRef.current.map(task => task.id === id ? { ...task, ...(typeof change === 'function' ? change(task) : change) } : task);
+    const next = uploadsRef.current.map(task => {
+      if (task.id !== id) return task;
+      const updated = { ...task, ...(typeof change === 'function' ? change(task) : change) };
+      if (updated.status === 'completed' && task.status !== 'completed') invalidate('directory', updated.folderId, updated.session?.completed_cache_epoch === cacheSession.epoch ? updated.session?.completed_directory_revision || '' : '');
+      return updated;
+    });
     uploadsRef.current = next;
     setUploads(next);
   }, []);

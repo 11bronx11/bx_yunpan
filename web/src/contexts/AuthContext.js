@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { logoutUser, restoreUserSession } from '../services/auth';
-import { onSessionExpired } from '../services/api';
+import { onSessionExpired, setAccessToken } from '../services/api';
+import { startCacheSession, endCacheSession, cacheSession, onCacheReset } from '../cache/session';
+import { broadcastLogout } from '../cache/repository';
+import { confirmMutations } from '../services/mutations';
 
 const AuthContext = createContext(null);
 
@@ -8,21 +11,23 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
 
-  useEffect(() => onSessionExpired(() => setUser(null)), []);
+  useEffect(() => () => endCacheSession(), []);
+  useEffect(() => onCacheReset(reason => { if (reason === 'session') { setAccessToken(null); setUser(null); } }), []);
+  useEffect(() => onSessionExpired(() => { endCacheSession(); setUser(null); }), []);
 
   useEffect(() => {
     let active = true;
     restoreUserSession()
-      .then(session => { if (active) setUser(session.user); })
+      .then(session => { if (active) { startCacheSession(session.user.id); setUser(session.user); void confirmMutations(); } })
       .catch(() => {})
       .finally(() => { if (active) setReady(true); });
     return () => { active = false; };
   }, []);
 
-  const login = useCallback(session => setUser(session.user), []);
+  const login = useCallback(session => { startCacheSession(session.user.id); setUser(session.user); void confirmMutations(); }, []);
   const logout = useCallback(async () => {
+    broadcastLogout(cacheSession.userId); endCacheSession(); setUser(null);
     await logoutUser().catch(() => {});
-    setUser(null);
   }, []);
 
   const value = useMemo(() => ({ user, ready, login, logout }), [user, ready, login, logout]);

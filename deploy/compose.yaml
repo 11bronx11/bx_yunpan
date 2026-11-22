@@ -99,6 +99,18 @@ x-app-environment: &app-environment
   RABBITMQ_PUBLISH_TIMEOUT: ${RABBITMQ_PUBLISH_TIMEOUT:-5s}
   TASK_CANCEL_GRACE: ${TASK_CANCEL_GRACE:-10s}
   CACHE_ENABLED: ${CACHE_ENABLED:-true}
+  CACHE_RECEIPT_DSN: ${CACHE_RECEIPT_DSN:-postgres://yunpan_cache_receipt:${CACHE_RECEIPT_PASSWORD}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}
+  AI_CACHE_SOURCE_DSN: ${AI_CACHE_SOURCE_DSN:-postgres://yunpan_ai_cache_source:${AI_CACHE_SOURCE_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+  AI_CACHE_RECEIPT_DSN: ${AI_CACHE_RECEIPT_DSN:-postgres://yunpan_ai_cache_receipt:${AI_CACHE_RECEIPT_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+  MUTATION_RECEIPT_PREVIOUS_SECRETS: ${MUTATION_RECEIPT_PREVIOUS_SECRETS:-}
+  CLIENT_CACHE_ENABLED: ${CLIENT_CACHE_ENABLED:-false}
+  READ_CACHE_PROTOCOL_VERSION: ${READ_CACHE_PROTOCOL_VERSION:-1}
+  READ_CACHE_PROOF_TTL: ${READ_CACHE_PROOF_TTL:-60s}
+  READ_CACHE_FILL_TIMEOUT: ${READ_CACHE_FILL_TIMEOUT:-3s}
+  READ_CACHE_REDIS_BUDGET: ${READ_CACHE_REDIS_BUDGET:-50ms}
+  READ_CACHE_CONTROL_LEASE: ${READ_CACHE_CONTROL_LEASE:-20s}
+  READ_CACHE_CLOCK_MARGIN: ${READ_CACHE_CLOCK_MARGIN:-2s}
+  READ_CACHE_FALLBACK_CONCURRENCY: ${READ_CACHE_FALLBACK_CONCURRENCY:-4}
   CACHE_TTL: ${CACHE_TTL:-5m}
   CACHE_L1_MAX_ITEMS: ${CACHE_L1_MAX_ITEMS:-512}
   S3_ENDPOINT: minio:9000
@@ -324,6 +336,8 @@ services:
       AI_QUERY_PASSWORD: ${AI_QUERY_PASSWORD}
       AI_COMPUTE_PASSWORD: ${AI_COMPUTE_PASSWORD}
       AI_COMMIT_PASSWORD: ${AI_COMMIT_PASSWORD}
+      AI_CACHE_SOURCE_PASSWORD: ${AI_CACHE_SOURCE_PASSWORD:-}
+      AI_CACHE_RECEIPT_PASSWORD: ${AI_CACHE_RECEIPT_PASSWORD:-}
     volumes: ["./ai-role-init.sql:/ai-role-init.sql:ro"]
     entrypoint: ["sh", "-ec", 'exec psql -X -q "$${AI_MIGRATION_DSN}" -f /ai-role-init.sql']
     depends_on:
@@ -589,6 +603,7 @@ services:
       PGDATABASE: ${POSTGRES_DB:-yunpan}
       READER: ${POSTGRES_READER_USER:-yunpan_async_reader}
       READER_PASSWORD: ${POSTGRES_READER_PASSWORD:-${POSTGRES_PASSWORD:-yunpan}}
+      CACHE_RECEIPT_PASSWORD: ${CACHE_RECEIPT_PASSWORD:-}
     volumes: ["./async-reader-init.sql:/reader.sql:ro"]
     entrypoint: ["/bin/sh", "-ec"]
     command: ['exec psql -X -q -v ON_ERROR_STOP=1 -v reader="$$READER" -v reader_password="$$READER_PASSWORD" -f /reader.sql']
@@ -939,6 +954,9 @@ services:
       POSTGRES_READONLY_DSN: ""
       RABBITMQ_URL: ""
       ASYNC_CONTROL_DSN: ""
+      CACHE_RECEIPT_DSN: ""
+      AI_CACHE_SOURCE_DSN: ""
+      AI_CACHE_RECEIPT_DSN: ""
       AI_INTENT_MIGRATION_DSN: ""
       AI_CONTROL_MIGRATION_DSN: ""
       AI_PROCESSING_SIGNING_SEED: ""
@@ -1389,6 +1407,42 @@ services:
     depends_on:
       - prometheus
     restart: unless-stopped
+
+  cache-worker:
+    profiles: ["client-cache"]
+    image: bx-yunpan-cache-worker:${APP_IMAGE_TAG:-local}
+    build:
+      context: ../backend
+      args:
+        GO_VERSION: ${GO_VERSION:-1.25.13}
+        GO_PROXY: ${GO_PROXY:-https://proxy.golang.org,direct}
+        GO_BUILD_PARALLELISM: ${GO_BUILD_PARALLELISM:-1}
+        GO_BUILD_MAX_PROCS: ${GO_BUILD_MAX_PROCS:-2}
+        TARGET: cache-worker
+    environment:
+      <<: *app-environment
+      DASHSCOPE_API_KEY: ""
+      S3_ACCESS_KEY: ""
+      S3_SECRET_KEY: ""
+      WORKER_METRICS_ADDR: :8083
+    expose: ["8083"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      migrate-control: {condition: service_completed_successfully}
+      async-reader-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
 
 volumes:
   ai-postgres-data:

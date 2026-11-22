@@ -74,6 +74,8 @@ export ASYNC_CONTROL_DSN="${ASYNC_CONTROL_DSN:-postgres://${ASYNC_POSTGRES_USER:
 export RABBITMQ_URL="${RABBITMQ_URL:-amqp://${RABBITMQ_USER:-yunpan}:${RABBITMQ_PASSWORD:-yunpan-dev-secret}@${infra_host}:${RABBITMQ_PORT:-5672}/}"
 export POSTGRES_PRIMARY_DSN="${POSTGRES_PRIMARY_DSN//@postgres:5432/@${infra_host}:${POSTGRES_PORT:-5432}}"
 export POSTGRES_DSN="$POSTGRES_PRIMARY_DSN"
+export CACHE_RECEIPT_DSN="${CACHE_RECEIPT_DSN:-postgres://yunpan_cache_receipt:${CACHE_RECEIPT_PASSWORD:-}@${infra_host}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-yunpan}?sslmode=disable}"
+export CACHE_RECEIPT_DSN="${CACHE_RECEIPT_DSN//@postgres:5432/@${infra_host}:${POSTGRES_PORT:-5432}}"
 export POSTGRES_READONLY_DSN="${POSTGRES_READONLY_DSN//@postgres:5432/@${infra_host}:${POSTGRES_PORT:-5432}}"
 export ASYNC_CONTROL_DSN="${ASYNC_CONTROL_DSN//@async-postgres:5432/@${infra_host}:${ASYNC_POSTGRES_PORT:-5433}}"
 export RABBITMQ_URL="${RABBITMQ_URL//@rabbitmq:5672/@${infra_host}:${RABBITMQ_PORT:-5672}}"
@@ -91,7 +93,9 @@ export AI_QUERY_DSN="${AI_QUERY_DSN:-postgres://yunpan_ai_query:${AI_QUERY_PASSW
 export AI_COMPUTE_DSN="${AI_COMPUTE_DSN:-postgres://yunpan_ai_compute:${AI_COMPUTE_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_COMMIT_DSN="${AI_COMMIT_DSN:-postgres://yunpan_ai_commit:${AI_COMMIT_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_MIGRATION_DSN="${AI_MIGRATION_DSN:-postgres://${AI_POSTGRES_USER:-yunpan_ai}:${AI_POSTGRES_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
-for task_ai_dsn in AI_QUERY_DSN AI_COMPUTE_DSN AI_COMMIT_DSN AI_MIGRATION_DSN; do
+export AI_CACHE_SOURCE_DSN="${AI_CACHE_SOURCE_DSN:-postgres://yunpan_ai_cache_source:${AI_CACHE_SOURCE_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
+export AI_CACHE_RECEIPT_DSN="${AI_CACHE_RECEIPT_DSN:-postgres://yunpan_ai_cache_receipt:${AI_CACHE_RECEIPT_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
+for task_ai_dsn in AI_QUERY_DSN AI_COMPUTE_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CACHE_SOURCE_DSN AI_CACHE_RECEIPT_DSN; do
   task_ai_value=${!task_ai_dsn}
   export "$task_ai_dsn=${task_ai_value//@ai-postgres:5432/@${infra_host}:${AI_POSTGRES_PORT:-5434}}"
 done

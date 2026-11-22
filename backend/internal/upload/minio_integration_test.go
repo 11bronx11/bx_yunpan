@@ -22,7 +22,6 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/drive"
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
-	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
 )
 
@@ -66,7 +65,7 @@ func TestRealMinioUploadRecoversAfterCompleteDatabaseFailure(t *testing.T) {
 	f.service.bucket = bucket
 	f.service.core = minio.Core{Client: client}
 	f.service.storage = minioUploadStorage{client: client}
-	reader := drive.NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Minute, 8))
+	reader := drive.NewService(f.db)
 	if _, _, err := reader.Children(f.userID, f.rootID); err != nil {
 		t.Fatal(err)
 	}

@@ -134,7 +134,7 @@ test.each([
   renderDrive();
 
   const row = await screen.findByRole('row', { name: '预览图片 三王山炼定仙游.jpg' });
-  await waitFor(() => expect(getPreview).toHaveBeenCalledTimes(1));
+  expect(getPreview).not.toHaveBeenCalled();
   expect(screen.queryByAltText('')).not.toBeInTheDocument();
 
   fireEvent.click(row);
@@ -143,7 +143,7 @@ test.each([
   expect(screen.queryByAltText('')).not.toBeInTheDocument();
 });
 
-test('renders and opens an available image thumbnail', async () => {
+test('requests image preview only when opened', async () => {
   getChildren.mockResolvedValue({
     items: [{ id: 'image', type: 'file', name: 'landscape.jpg', mime_type: 'image/jpeg', size_bytes: 42, version: 1 }],
   });
@@ -151,7 +151,7 @@ test('renders and opens an available image thumbnail', async () => {
   renderDrive();
 
   const row = await screen.findByRole('row', { name: '预览图片 landscape.jpg' });
-  expect(await screen.findByAltText('')).toHaveAttribute('src', 'https://example.test/thumbnail.jpg');
+  expect(getPreview).not.toHaveBeenCalled();
   fireEvent.click(row);
   expect(await screen.findByRole('img', { name: 'landscape.jpg' })).toHaveAttribute('src', 'https://example.test/thumbnail.jpg');
   expect(getPreview).toHaveBeenCalledTimes(1);
@@ -276,4 +276,15 @@ test('repeated Enter submits a rename only once while it is pending', async () =
   fireEvent.keyUp(input, { key: 'Enter' });
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(renameFile).toHaveBeenCalledTimes(1);
+});
+
+test('F08 a cached root, path and list remain visible when confirmation fails offline', async () => {
+  const offline = new Error('网络连接失败，请检查网络后重试');
+  getRoot.mockImplementationOnce(({ onStored }) => { onStored?.({ id: 'root', name: '/', version: '1' }); return Promise.reject(offline); });
+  getChildren.mockImplementationOnce((_, { onStored }) => { onStored?.({ items: [{ id: 'stored', type: 'folder', name: '离线保存的目录', version: '1' }] }); return Promise.reject(offline); });
+  getBreadcrumb.mockImplementationOnce((_, { onStored }) => { onStored?.({ items: [{ id: 'root', name: '/' }] }); return Promise.reject(offline); });
+  renderDrive();
+  expect(await screen.findByRole('row', { name: '进入目录 离线保存的目录' })).toBeInTheDocument();
+  expect(await screen.findByText('显示上次保存的目录内容，联网后重新确认')).toHaveAttribute('role', 'status');
+  expect(screen.queryByText('这个目录还是空的')).not.toBeInTheDocument();
 });

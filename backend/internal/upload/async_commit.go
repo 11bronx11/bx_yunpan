@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"strconv"
 	"strings"
 	"time"
@@ -222,6 +223,9 @@ func (s *Service) finishAsync(tx *gorm.DB, session Session, object objectstore.O
 	}
 	if count > 0 {
 		return ErrNameConflict
+	}
+	if err := readversions.Completed(tx, session.ID, session.UserID, session.FolderID); err != nil {
+		return err
 	}
 	entry, err := s.drive.CreateFile(tx, session.UserID, session.FolderID, object.ID, session.Filename)
 	if err != nil {

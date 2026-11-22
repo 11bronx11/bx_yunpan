@@ -76,8 +76,12 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	if controlIdentity == businessIdentity {
 		return fail(errors.New("business and control pools resolve to the same database"))
 	}
-	if role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" {
-		if a.Business, err = open(cfg.Postgres.PrimaryDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency+1)), cfg.Postgres.MaxIdleConns); err != nil {
+	if role == "cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" {
+		writerDSN := cfg.Postgres.PrimaryDSN
+		if role == "cache-worker" {
+			writerDSN = cfg.ReadCache.CoreReceiptDSN
+		}
+		if a.Business, err = open(writerDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency+1)), cfg.Postgres.MaxIdleConns); err != nil {
 			return fail(err)
 		}
 	}

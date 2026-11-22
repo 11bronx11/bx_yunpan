@@ -1,4 +1,6 @@
 import { api, clientError } from './api';
+import { mutate } from './mutations';
+import { cacheSession } from '../cache/session';
 import { sleep } from './polling';
 import { uploadAborted, uploadPolicy } from './uploadPolicy';
 import { uploadScheduler } from './uploadScheduler';
@@ -28,7 +30,10 @@ export const uploadRequest = (path, options = {}, control = {}, kind = 'control'
     control.signal?.addEventListener('abort', abort, { once: true });
     if (control.signal?.aborted) controller.abort();
     const timer = setTimeout(abort, policy.requestTimeout);
-    try { return await api(path, { ...options, signal: controller.signal }); } catch (error) {
+    try {
+      if (path === '/api/v1/uploads' && options.method === 'POST' && cacheSession.userId) return await mutate(path, { ...options, signal: controller.signal }, options.headers?.['Idempotency-Key']);
+      return await api(path, { ...options, signal: controller.signal });
+    } catch (error) {
       if (controller.signal.aborted && !control.signal?.aborted) throw clientError('client.upload_timeout');
       throw error;
     } finally {

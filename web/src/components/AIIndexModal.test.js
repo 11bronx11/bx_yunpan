@@ -192,7 +192,7 @@ test('an unconfirmed result does not claim indexed and can be confirmed by refre
   fireEvent.click(screen.getByRole('button', { name: '重新构建索引' }));
 
   expect(await screen.findByText('未建立')).toBeInTheDocument();
-  expect(screen.getByText('索引状态加载失败，请稍后重试。', { selector: '.ant-message-error span' })).toBeInTheDocument();
+  expect(await screen.findByText('索引状态加载失败，请稍后重试。', { selector: '.ant-message-error span' })).toBeInTheDocument();
   expect(screen.queryByText(/upstream|HTTP 403/)).not.toBeInTheDocument();
   expect(screen.getByRole('progressbar')).not.toHaveClass('ant-progress-status-success');
   fireEvent.click(screen.getByRole('button', { name: '刷新 AI 索引状态' }));

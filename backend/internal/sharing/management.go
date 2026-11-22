@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ func lockShareForMutation(tx *gorm.DB, ownerID, shareID uuid.UUID) (Share, error
 
 func (s *Service) GetView(ctx context.Context, ownerID, shareID uuid.UUID) (ShareView, error) {
 	var view ShareView
-	err := viewQuery(s.db.WithContext(ctx), ownerID).Where("s.id = ?", shareID).Take(&view).Error
+	err := viewQuery(readversions.Database(ctx, s.db), ownerID).Where("s.id = ?", shareID).Take(&view).Error
 	return view, lookupError(err)
 }
 
@@ -98,7 +99,7 @@ func (s *Service) ListPage(ctx context.Context, ownerID uuid.UUID, status, curso
 	if limit < 1 || limit > 100 {
 		return nil, "", ErrInvalidInput
 	}
-	query := viewQuery(s.db.WithContext(ctx), ownerID)
+	query := viewQuery(readversions.Database(ctx, s.db), ownerID)
 	switch status {
 	case "active":
 		query = query.Where("s.source_deleted_at IS NULL AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > statement_timestamp())")
@@ -149,13 +150,16 @@ func (s *Service) UpdateExpiry(ctx context.Context, ownerID, shareID uuid.UUID, 
 	if version < 1 {
 		return ErrInvalidInput
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		share, err := lockShareForMutation(tx, ownerID, shareID)
 		if err != nil {
 			return err
 		}
-		epoch, err := ownerepoch.BumpACL(tx, ownerID)
+		epoch, err := ownerepoch.Current(tx, ownerID)
 		if err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "readable", readversions.Shares(ownerID)); err != nil {
 			return err
 		}
 		now, err := databaseNow(tx)

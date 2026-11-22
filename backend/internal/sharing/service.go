@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"strconv"
 	"strings"
 	"time"
@@ -99,7 +100,7 @@ func (s *Service) CreateWithContext(ctx context.Context, ownerID, fileID uuid.UU
 		ID: uuid.Must(uuid.NewV7()), OwnerID: ownerID, FileEntryID: fileID,
 		KeyHash: s.keyHash(key), ExpiresAt: expiresAt, Version: 1,
 	}
-	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		// Serialize against source deletion; a cached FileView cannot authorize
 		// creation after the source has been removed.
 		if err := lockSource(tx, ownerID, fileID); err != nil {
@@ -112,8 +113,11 @@ func (s *Service) CreateWithContext(ctx context.Context, ownerID, fileID uuid.UU
 			return err
 		}
 		share.FileName, share.MimeType = snapshot.FileName, snapshot.MimeType
-		epoch, err := ownerepoch.BumpACL(tx, ownerID)
+		epoch, err := ownerepoch.Current(tx, ownerID)
 		if err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "readable", readversions.Shares(ownerID)); err != nil {
 			return err
 		}
 		now, err := databaseNow(tx)
@@ -154,14 +158,20 @@ func (s *Service) Revoke(ownerID, shareID uuid.UUID) error {
 	return s.RevokeWithContext(context.Background(), ownerID, shareID)
 }
 
-func (s *Service) RevokeWithContext(ctx context.Context, ownerID, shareID uuid.UUID) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (s *Service) RevokeWithContext(ctx context.Context, ownerID, shareID uuid.UUID, expected ...int64) error {
+	return readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		share, err := lockShareForMutation(tx, ownerID, shareID)
 		if err != nil {
 			return err
 		}
-		epoch, err := ownerepoch.BumpACL(tx, ownerID)
+		if len(expected) > 0 && share.Version != expected[0] {
+			return ErrVersionConflict
+		}
+		epoch, err := ownerepoch.Current(tx, ownerID)
 		if err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "readable", readversions.Shares(ownerID)); err != nil {
 			return err
 		}
 		now, err := databaseNow(tx)
@@ -234,6 +244,14 @@ func (s *Service) AccessWithContext(ctx context.Context, raw string) (Share, dri
 
 // Import 需要 ctx：事务里写 Outbox 时要注入当前 span context。
 func (s *Service) Import(ctx context.Context, userID, shareID, targetFolderID uuid.UUID, idempotencyKey, accessToken string) (drive.FileView, error) {
+	if len(idempotencyKey) == 0 || len(idempotencyKey) > 128 {
+		return drive.FileView{}, ErrInvalidInput
+	}
+	if id, found, err := s.priorImport(ctx, userID, shareID, targetFolderID, idempotencyKey); err != nil {
+		return drive.FileView{}, err
+	} else if found {
+		return s.drive.FileWithContext(ctx, userID, id)
+	}
 	share, source, err := s.AccessWithContext(ctx, accessToken)
 	if err != nil {
 		return drive.FileView{}, err
@@ -249,7 +267,7 @@ func (s *Service) Import(ctx context.Context, userID, shareID, targetFolderID uu
 		return drive.FileView{}, ErrNotFound
 	}
 	var importedID uuid.UUID
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		lockKey := "share:import:" + userID.String() + ":" + shareID.String() + ":" + idempotencyKey
 		if err := dblock.Transaction(tx, lockKey); err != nil {
 			return err
@@ -330,7 +348,7 @@ func (s *Service) Import(ctx context.Context, userID, shareID, targetFolderID uu
 	if err != nil {
 		return drive.FileView{}, err
 	}
-	return s.drive.File(userID, importedID)
+	return s.drive.FileWithContext(ctx, userID, importedID)
 }
 
 func (s *Service) keyHash(key string) []byte {
@@ -403,7 +421,7 @@ func databaseNow(tx *gorm.DB) (time.Time, error) {
 func (s *Service) authorize(ctx context.Context, lookup string, value any, tokenExpiry int64) (Share, time.Time, error) {
 	var share Share
 	var now time.Time
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where(lookup, value).First(&share).Error; err != nil {
 			return lookupError(err)
 		}

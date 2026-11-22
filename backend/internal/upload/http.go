@@ -2,7 +2,9 @@ package upload
 
 import (
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -12,6 +14,7 @@ import (
 )
 
 type HTTP struct {
+	mutations    *mutation.Coordinator
 	service      *Service
 	authenticate gin.HandlerFunc
 }
@@ -22,7 +25,11 @@ func NewHTTP(service *Service, authenticate gin.HandlerFunc) *HTTP {
 
 func (h *HTTP) RegisterRoutes(v1 *gin.RouterGroup) {
 	uploads := v1.Group("/uploads", h.authenticate)
-	uploads.POST("", h.create)
+	handler := h.create
+	if h.mutations != nil {
+		handler = h.mutations.Wrap(handler, false)
+	}
+	uploads.POST("", handler)
 	uploads.GET("", h.list)
 	uploads.GET("/:uploadId", h.get)
 	uploads.DELETE("/:uploadId", h.abort)
@@ -230,20 +237,22 @@ func sessionResponse(session Session) gin.H {
 		})
 	}
 	response := gin.H{
-		"id":                  session.ID,
-		"status":              session.Status,
-		"folder_id":           session.FolderID,
-		"filename":            session.Filename,
-		"sha256":              session.DeclaredSHA256,
-		"size_bytes":          session.SizeBytes,
-		"part_size":           session.PartSize,
-		"part_count":          session.PartCount,
-		"confirmed_parts":     confirmedParts,
-		"completed_object_id": session.CompletedObjectID,
-		"completed_entry_id":  session.CompletedEntryID,
-		"error_code":          session.ErrorCode,
-		"expires_at":          session.ExpiresAt,
-		"created_at":          session.CreatedAt,
+		"id":                           session.ID,
+		"status":                       session.Status,
+		"folder_id":                    session.FolderID,
+		"filename":                     session.Filename,
+		"sha256":                       session.DeclaredSHA256,
+		"size_bytes":                   session.SizeBytes,
+		"part_size":                    session.PartSize,
+		"part_count":                   session.PartCount,
+		"confirmed_parts":              confirmedParts,
+		"completed_object_id":          session.CompletedObjectID,
+		"completed_entry_id":           session.CompletedEntryID,
+		"completed_directory_revision": revisionString(session.CompletedDirectoryRevision),
+		"completed_cache_epoch":        session.CompletedCacheEpoch,
+		"error_code":                   session.ErrorCode,
+		"expires_at":                   session.ExpiresAt,
+		"created_at":                   session.CreatedAt,
 	}
 	switch session.Status {
 	case StatusInitializing:
@@ -253,3 +262,12 @@ func sessionResponse(session Session) gin.H {
 	}
 	return response
 }
+
+func revisionString(value *int64) any {
+	if value == nil {
+		return nil
+	}
+	return strconv.FormatInt(*value, 10)
+}
+
+func (h *HTTP) WithMutations(m *mutation.Coordinator) *HTTP { h.mutations = m; return h }

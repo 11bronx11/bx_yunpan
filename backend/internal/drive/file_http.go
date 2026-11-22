@@ -1,7 +1,8 @@
 package drive
 
 import (
-	"context"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readcache"
 	"net/http"
 	"strconv"
 
@@ -12,26 +13,27 @@ import (
 )
 
 type FileHTTP struct {
+	read         *readcache.HTTP
+	mutations    *mutation.Coordinator
 	manager      *FileManager
 	authenticate gin.HandlerFunc
-	fileStatuses func(context.Context, uuid.UUID, []FileView)
-}
-
-func (h *FileHTTP) WithFileStatuses(load func(context.Context, uuid.UUID, []FileView)) *FileHTTP {
-	h.fileStatuses = load
-	return h
 }
 
 func NewFileHTTP(manager *FileManager, authenticate gin.HandlerFunc) *FileHTTP {
-	return &FileHTTP{manager: manager, authenticate: authenticate}
+	h := &FileHTTP{manager: manager, authenticate: authenticate}
+	if manager != nil && manager.drive != nil {
+		h.read = readcache.NewHTTP(readcache.New(manager.drive.db, nil, readcache.Defaults()), "internal-snapshot-cursor")
+	}
+	return h
 }
 
 func (h *FileHTTP) RegisterRoutes(v1 *gin.RouterGroup) {
 	files := v1.Group("/files", h.authenticate)
+	files.POST("/media-descriptors", h.mediaDescriptors)
 	files.GET("/:fileId", h.get)
-	files.PATCH("/:fileId", h.rename)
-	files.POST("/:fileId/move", h.move)
-	files.DELETE("/:fileId", h.delete)
+	files.PATCH("/:fileId", h.write(h.rename))
+	files.POST("/:fileId/move", h.write(h.move))
+	files.DELETE("/:fileId", h.write(h.delete))
 	files.GET("/:fileId/download-url", h.download)
 	files.GET("/:fileId/preview", h.preview)
 }
@@ -42,17 +44,7 @@ func (h *FileHTTP) get(c *gin.Context) {
 		new(HTTP).writeError(c, err)
 		return
 	}
-	file, err := h.manager.Get(ownerID, fileID)
-	if err != nil {
-		new(HTTP).writeError(c, err)
-		return
-	}
-	if h.fileStatuses != nil {
-		files := []FileView{file}
-		h.fileStatuses(c.Request.Context(), ownerID, files)
-		file = files[0]
-	}
-	c.JSON(http.StatusOK, FileResponse(file))
+	h.readFile(c, ownerID, fileID)
 }
 
 func (h *FileHTTP) rename(c *gin.Context) {
@@ -111,6 +103,7 @@ func (h *FileHTTP) delete(c *gin.Context) {
 }
 
 func (h *FileHTTP) download(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	ownerID, fileID, _, err := fileParams(c, false)
 	if err != nil {
 		new(HTTP).writeError(c, err)
@@ -125,6 +118,7 @@ func (h *FileHTTP) download(c *gin.Context) {
 }
 
 func (h *FileHTTP) preview(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	ownerID, fileID, _, err := fileParams(c, false)
 	if err != nil {
 		new(HTTP).writeError(c, err)

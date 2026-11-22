@@ -21,6 +21,7 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/drive"
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/media"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
 	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
@@ -92,8 +93,9 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 			return err
 		}
 		aiPlanner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile(), ProcessingKey: processingKey}
-		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: (&asyncjobs.Planner{Read: deps.Read, AI: cfg.AI.Enabled, Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety, AIIntent: aiPlanner.Intent}).Plan}
+		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: (&asyncjobs.Planner{ProtocolVersion: cfg.Async.ProtocolVersion, Read: deps.Read, AI: cfg.AI.Enabled, Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety, AIIntent: aiPlanner.Intent}).Plan}
 		return runAsyncGroup(ctx,
+			func(c context.Context) error { return runAICacheRelay(c, cfg, s, logger) },
 			func(c context.Context) error {
 				return relay.Run(c, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
 			},
@@ -116,6 +118,8 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 				}, logger)
 			},
 		)
+	case "cache-worker":
+		return runCacheWorker(ctx, cfg, deps, s, broker, logger)
 	case "upload-worker", "object-worker", "media-worker", "gc-worker":
 		storage, err := minio.New(cfg.Storage.Endpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.Storage.AccessKey, cfg.Storage.SecretKey, ""), Secure: cfg.Storage.Secure, Region: cfg.Storage.Region})
 		if err != nil {
@@ -162,6 +166,9 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 				for live.Err() == nil {
 					bounded, cancel := context.WithTimeout(live, 5*time.Second)
 					err := asyncjobs.MaintainEvents(bounded, deps.Business, s, 100, cfg.Async.DetailRetention)
+					if err == nil {
+						err = mutation.Maintain(bounded, deps.Business, 100)
+					}
 					cancel()
 					if err != nil {
 						return err

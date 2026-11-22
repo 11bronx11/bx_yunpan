@@ -4,17 +4,15 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/ownerepoch"
-	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/google/uuid"
 )
 
-func TestCachedPagesObserveBackgroundContentEpoch(t *testing.T) {
+func TestDirectoryReadsObserveBackgroundPublicationWithoutInvalidatingOtherDirectories(t *testing.T) {
 	f := seedPageFixture(t)
 	ctx := context.Background()
-	reader := NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Hour, 16))
+	reader := NewService(f.db)
 	if _, files, err := reader.Children(f.ownerID, f.source.ID); err != nil || len(files) != 1 {
 		t.Fatalf("prime children: files=%v err=%v", files, err)
 	}
@@ -41,16 +39,15 @@ func TestCachedPagesObserveBackgroundContentEpoch(t *testing.T) {
 	if _, files, _, _, err := reader.ChildrenPage(ctx, f.ownerID, f.source.ID, "", 50, ""); err != nil || len(files) != 2 {
 		t.Fatalf("background entry missing from cached page: files=%v err=%v", files, err)
 	}
-	if _, _, _, _, err := reader.ChildrenPage(ctx, f.ownerID, f.target.ID, cursor, 3, ""); !errors.Is(err, ErrCursorStale) {
-		t.Fatalf("background commit left old cursor valid: %v", err)
+	if _, _, _, _, err := reader.ChildrenPage(ctx, f.ownerID, f.target.ID, cursor, 3, ""); err != nil {
+		t.Fatalf("unrelated background commit invalidated directory cursor: %v", err)
 	}
 }
 
-func TestCachedReadsAreIndependentOfLegacyAIStatus(t *testing.T) {
+func TestReadsAreIndependentOfLegacyAIStatus(t *testing.T) {
 	f := newMoveFixture(t)
 	ctx := context.Background()
-	store := platformcache.NewJSONStore(nil, time.Hour, 8)
-	reader := NewServiceWithCache(f.db, store)
+	reader := NewService(f.db)
 	for _, want := range []string{"", "processing", "indexed", "processing", "failed", ""} {
 		if want == "" {
 			if err := f.db.Exec("DELETE FROM ai_documents WHERE object_id = ?", f.object).Error; err != nil {
@@ -80,29 +77,12 @@ func TestCachedReadsAreIndependentOfLegacyAIStatus(t *testing.T) {
 
 		}
 	}
-	// A fresh cache fill must also exclude the volatile field itself.
-	if err := store.Delete(ctx, reader.readCacheKey(f.ownerID, f.file.ID, "file")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Exec(`INSERT INTO ai_documents (id, object_id, status, pipeline_version, model_version)
-		VALUES (?, ?, 'indexed', 'test', 'test')`, uuid.New(), f.object).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reader.File(f.ownerID, f.file.ID); err != nil {
-		t.Fatal(err)
-	}
-	var cached map[string]any
-	if hit, err := store.Get(ctx, reader.readCacheKey(f.ownerID, f.file.ID, "file"), &cached); err != nil || !hit {
-		t.Fatalf("metadata cache hit=%v err=%v", hit, err)
-	}
-	if _, exists := cached["AIStatus"]; exists {
-		t.Fatal("AIStatus was stored in the metadata cache")
-	}
+
 }
 
-func TestCacheReadsObserveOtherReplicaMutations(t *testing.T) {
+func TestAuthoritativeReadsObserveOtherReplicaMutations(t *testing.T) {
 	f := newMoveFixture(t)
-	reader := NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Minute, 8))
+	reader := NewService(f.db)
 	if _, _, err := reader.Children(f.ownerID, f.source.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -122,9 +102,9 @@ func TestCacheReadsObserveOtherReplicaMutations(t *testing.T) {
 	}
 }
 
-func TestCachedFileStillChecksAuthoritativeVisibility(t *testing.T) {
+func TestFileReadsCheckAuthoritativeVisibility(t *testing.T) {
 	f := newMoveFixture(t)
-	reader := NewServiceWithCache(f.db, platformcache.NewJSONStore(nil, time.Minute, 8))
+	reader := NewService(f.db)
 	if _, err := reader.File(f.ownerID, f.file.ID); err != nil {
 		t.Fatal(err)
 	}

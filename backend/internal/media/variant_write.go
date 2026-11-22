@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
@@ -17,7 +18,7 @@ var errVariantUnneeded = errors.New("thumbnail superseded or object retired")
 
 func (s *Service) writeVariant(ctx context.Context, object objectstore.Object, variant Variant, data []byte) error {
 	var operation storageops.Operation
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(s.db.WithContext(ctx), func(tx *gorm.DB) error {
 		// Serialize registration with GC's ready -> deleting transition. The
 		// transaction ends before any provider call starts.
 		var current objectstore.Object
@@ -53,7 +54,7 @@ func (s *Service) writeVariant(ctx context.Context, object objectstore.Object, v
 		if _, err := s.storage.PutObject(ctx, s.bucket, variant.ObjectKey, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "image/jpeg"}); err != nil {
 			return err
 		}
-		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return readversions.Transaction(s.db.WithContext(ctx), func(tx *gorm.DB) error {
 			var owned storageops.Operation
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("id = ? AND state = ? AND lease_token = ?", operation.ID, storageops.StateRunning, *operation.LeaseToken).First(&owned).Error; err != nil {
@@ -73,6 +74,12 @@ func (s *Service) writeVariant(ctx context.Context, object objectstore.Object, v
 			}
 			if result.RowsAffected == 0 {
 				return errVariantUnneeded
+			}
+			if err := readversions.EnsureMedia(tx, object.ID); err != nil {
+				return err
+			}
+			if err := readversions.Mark(tx, "readable", readversions.Media(object.ID)); err != nil {
+				return err
 			}
 			// Cancel compensation atomically with publication of the variant.
 			return storageops.MarkSucceededOwned(tx, operation.ID, *operation.LeaseToken)

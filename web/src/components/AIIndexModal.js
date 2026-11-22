@@ -191,6 +191,17 @@ const AIIndexModal = ({ file, open, onClose, onStatusChange }) => {
     };
   }, [activeTaskID, file?.id, message, onStatusChange, open, refreshDocument, reportLoadError]);
 
+  useEffect(() => {
+    if (!open || activeTaskID || !['pending', 'processing'].includes(document?.status)) return undefined;
+    const controller = new AbortController(); let timer; let stopped = false;
+    const refresh = async () => {
+      if (window.document.visibilityState !== 'hidden') await refreshDocument(controller.signal, true);
+      if (!stopped) timer = setTimeout(refresh, 5000);
+    };
+    timer = setTimeout(refresh, 5000);
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
+  }, [open, activeTaskID, document?.status, refreshDocument]);
+
   const startReprocess = async () => {
     const controller = view.current;
     if (!file?.id || !controller || controller.signal.aborted || submissionPending.current || isActiveTask(task)) return;

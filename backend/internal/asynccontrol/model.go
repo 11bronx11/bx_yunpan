@@ -75,6 +75,8 @@ func CoreRegistry() Registry {
 	}
 	add("upload.verify", "object", 30*time.Minute, 0, true)
 	add("thumbnail", "media", 5*time.Minute, 2, false)
+	add("cache.version.publish", "cache", time.Minute, 1, false)
+	r["cache.ai.version.publish"] = Definition{Kind: "cache.ai.version.publish", Queue: "cache", Timeout: time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectAI, Priority: 1}
 	for _, kind := range []string{"multipart.abort", "multipart.sweep", "staging.delete", "object.delete", "variant.delete", "output.delete"} {
 		add(kind, "gc", 10*time.Minute, 2, false)
 	}
@@ -245,7 +247,7 @@ func (t Task) Conclusion() string {
 
 func Command(kind string) bool {
 	switch kind {
-	case "upload.expire", "object.authorize_delete", "failure.converge", "ai.job.finish":
+	case "cache.version.publish", "cache.ai.version.publish", "upload.expire", "object.authorize_delete", "failure.converge", "ai.job.finish":
 		return true
 	}
 	return false

@@ -63,6 +63,7 @@ fi
 profiles=(--profile app)
 services=(postgres async-postgres redis rabbitmq minio minio-init migrate migrate-control async-reader-init api web async-control upload-worker object-worker media-worker gc-worker)
 targets=(async-handover migrate api async-control upload-worker object-worker media-worker gc-worker web)
+if [[ ${ASYNC_PROTOCOL_VERSION:-2} == 3 ]]; then profiles+=(--profile client-cache); services+=(cache-worker); targets+=(cache-worker); fi
 if [[ ${AI_ENABLED:-true} == true ]]; then
   targets+=(core-internal ai-query ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector ai-migrate)
   if [[ ${ASYNC_PROTOCOL_VERSION:-2} == 3 ]]; then targets+=(ai-direct-admin); fi
@@ -90,7 +91,7 @@ compose=(docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml")
 if [[ "$build" == true ]]; then "$deploy_dir/build.sh" "${targets[@]}"; fi
 # Fence the old execution authority before either migration/import or new
 # producers can run. Containers/queues/volumes are preserved for inspection.
-"${compose[@]}" --profile app --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
+"${compose[@]}" --profile app --profile client-cache --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop cache-worker api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
 # Removed services may still exist as preserved containers from an old Compose
 # definition. Stop exactly this project's retired writers by their labels.
 coord_project=$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')

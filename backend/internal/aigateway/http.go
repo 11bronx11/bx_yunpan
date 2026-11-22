@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readcache"
 	"io"
 	"net/http"
 	"strconv"
@@ -36,6 +37,7 @@ import (
 )
 
 type HTTP struct {
+	ReadCache, AICache       *readcache.Cache
 	Limiter                  ai.RequestLimiter
 	DB                       *gorm.DB
 	Client                   pbv2.AIQueryServiceClient
@@ -50,6 +52,7 @@ func (h *HTTP) RegisterRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/search", h.Authenticate, h.limit(), h.search)
 	v1.POST("/ai/ask", h.Authenticate, h.limit(), h.ask)
 	v1.GET("/ai/files", h.Authenticate, h.files)
+	v1.POST("/files/ai-statuses", h.Authenticate, h.batchStatuses)
 	v1.GET("/files/:fileId/ai", h.Authenticate, h.overview)
 	v1.POST("/files/:fileId/ai/reprocess", h.Authenticate, h.limit(), h.reprocess)
 	v1.GET("/ai/jobs/:taskId", h.Authenticate, h.job)
@@ -401,6 +404,10 @@ func fileMap(f *corepb.FileRef) gin.H {
 }
 
 func (h *HTTP) overview(c *gin.Context) {
+	if h.ReadCache != nil && h.AICache != nil && c.GetHeader("X-Client-Cache-Protocol") == "1" {
+		h.cacheOverview(c)
+		return
+	}
 	if !h.available(c) {
 		return
 	}

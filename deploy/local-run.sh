@@ -5,9 +5,9 @@ deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=$(cd -- "$deploy_dir/.." && pwd)
 
 case "${1:-}" in
-  api|worker|aisvc|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|async-handover|reader-init|ai-reader-init|migrate) target=$1; shift ;;
+  api|cache-worker|worker|aisvc|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|async-handover|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
   *)
-    echo "Usage: ./deploy/local-run.sh {api|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-import|async-admin|async-handover|reader-init|ai-reader-init|migrate} [args...]" >&2
+    echo "Usage: ./deploy/local-run.sh {api|cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-import|async-admin|async-handover|reader-init|ai-reader-init|migrate} [args...]" >&2
     exit 2
     ;;
 esac
@@ -16,6 +16,8 @@ esac
 task_metrics_addr=${WORKER_METRICS_ADDR:-}
 source "$deploy_dir/local-env.sh"
 if [[ ${ASYNC_BROKER_PREFIX:-bx.async.v1} == bx.async.v1 ]]; then export ASYNC_BROKER_PREFIX=bx.async.v2; fi
+if [[ "$target" == cache-domain-admin ]]; then exec python3 "$deploy_dir/cache-domain-admin.py" "$@"; fi
+if [[ "$target" == cache-reader-init ]]; then exec python3 "$deploy_dir/cache-access-init.py"; fi
 if [[ "$target" == ai-reader-init ]]; then
  exec docker compose --env-file "$deploy_dir/.env" -f "$deploy_dir/compose.yaml" --profile app --profile ai-split run --rm ai-role-init
 fi
@@ -31,6 +33,7 @@ elif [[ ${WORKER_METRICS_ADDR:-:8083} == :8083 ]]; then
     object-worker) metrics_port=18086 ;;
     media-worker) metrics_port=18087 ;;
     gc-worker) metrics_port=18088 ;;
+    cache-worker) metrics_port=18100 ;;
     aisvc) metrics_port=18089 ;;
     parser-svc) metrics_port=18090 ;;
     search-indexer) metrics_port=18091 ;;

@@ -37,6 +37,12 @@ func loadAsync() Async {
 
 func (c Config) validateAsync() error {
 	a := c.Async
+	if c.Async.ProtocolVersion == 3 && c.AI.Enabled && (c.Role == "async-control" || c.Role == "cache-worker") && (c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
+		return errors.New("AI cache source and receipt DSNs required for enabled cache projection")
+	}
+	if c.Role == "cache-worker" && (a.ProtocolVersion != 3 || c.Redis.CacheAddr == "" || c.ReadCache.CoreReceiptDSN == "") {
+		return errors.New("cache-worker requires v3, cache Redis and receipt writer DSN")
+	}
 	if a.ProtocolVersion != 2 && a.ProtocolVersion != 3 {
 		return errors.New("ASYNC_PROTOCOL_VERSION must be 2 or 3")
 	}

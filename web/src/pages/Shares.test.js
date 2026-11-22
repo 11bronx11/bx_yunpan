@@ -63,7 +63,7 @@ test('revokes immediately without a dialog, ignores repeated clicks, and refresh
   const cancel = within(row).getByRole('button', { name: '取消分享' });
   fireEvent.click(cancel);
   fireEvent.click(cancel);
-  await waitFor(() => expect(revokeShare).toHaveBeenCalledWith('one'));
+  await waitFor(() => expect(revokeShare).toHaveBeenCalledWith('one', 1));
   expect(revokeShare).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(within(row).getByRole('button', { name: '修改有效期' })).toBeDisabled();

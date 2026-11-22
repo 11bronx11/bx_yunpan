@@ -40,7 +40,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-迁移文件是 `backend/migrations/NNNNNN_name.{up,down}.sql`（golang-migrate，源码到 000037；控制迁移独立放在 `backend/control-migrations/`，到 000006；AI 迁移在 `backend/ai-migrations/`，到 000012；旧 AI 拆库归档在 `backend/archive-migrations/`）。v3 收缩单独放在 `control-contract-migrations/` 和 `ai-contract-migrations/`，不会随普通 `up` 自动执行。源码版本不代表运行库已经升级：
+迁移文件是 `backend/migrations/NNNNNN_name.{up,down}.sql`（golang-migrate，源码到 000039；控制迁移独立放在 `backend/control-migrations/`，到 000006；AI 迁移在 `backend/ai-migrations/`，到 000013；旧 AI 拆库归档在 `backend/archive-migrations/`）。v3 收缩单独放在 `control-contract-migrations/` 和 `ai-contract-migrations/`，不会随普通 `up` 自动执行。源码版本不代表运行库已经升级：
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version
@@ -97,7 +97,7 @@ ASYNC_LEGACY_WRITERS_STOPPED=true ./deploy/local-run.sh async-import # 先停旧
 
 `backend/` 是一个 Go module。`cmd/*` 的入口装配在 `internal/bootstrap`。业务 PG 是唯一业务事实源；独立控制 PG 是唯一任务执行权威。MinIO 保存字节；Redis、Elasticsearch、Qdrant 是可重建的加速层。控制库可以位于独立 PG 实例，测试使用同一实例的两个数据库不等于实例资源隔离。
 
-核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。`--distributed-workers` 现为默认形态的兼容参数。AI 默认是 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
+核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。启用新客户端读缓存时还需 `cache-worker`（只支持已激活 v3），AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。AI 默认是 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
 
 核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control/管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 在线角色只连接独立 AI PG，通过 core RPC 获取权限、对象和短期授权；没有业务 SQL 池。query 仅能读发布视图；AI worker/projector 使用 `AI_COMMIT_DSN` 同时写 staging 和发布。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
 
@@ -144,7 +144,11 @@ v1 控制协议升级用 `async-handover inspect/transfer/activate`：停旧写�
 
 ### 缓存与锁
 
-- drive 的读缓存（进程内 L1 加 Redis）的 key 里带着同一 SQL 快照组合的 `owner_content_epochs.content_epoch + owner_async_epochs.content_epoch` 和 ACL epoch，每次读都先查已提交的版本。跨副本失效靠写路径在业务事务里用 `ownerepoch.BumpContent` / `BumpACL` 推进版本；按 key 删除只是本进程的补充。权限和配额判断始终读事实表。
+- drive 使用客户端内存 + IndexedDB 保存稳定页面，普通目录不再使用服务端 JSONStore/L1 列表缓存。新协议 `X-Client-Cache-Protocol: 1` 的可信 Redis 命中可直接 304，不查业务 SQL 或调用 AI。版本/内容只在需取新内容时从同一 PG repeatable-read 快照获得；分页游标绑定账号、scope、epoch、revision、query。目录直接子项版本不递归传播祖先；tree、shares、media、AI 独立校验。
+- 所有 writer 必须在领域事务末端通过 `readversions.Transaction` / `Mark` 统一排序推进受影响 scope，同时写 Outbox；HTTP `mutation` 协调器把 owner+Key 幂等回执纳入同一事务。分享创建回执 AEAD 加密，轮换时通过 `MUTATION_RECEIPT_PREVIOUS_SECRETS` 保留未过期回执解密能力；payload 到期后仍保留 Key 屏障。上传只在实际 entry 最终提交时返回持久目录 revision+epoch。
+- Redis Lua 只单调投影已提交版本，不分配版本。冷回填必须先拿 nonce；可信截止固定，重复/旧事件不续期。API 的后台控制租约到期停止 304，Redis 故障走有预算的 PG 回源，满额503。`cache-worker` 在 SQL 事务外访问 Redis，再到各源域写独立回执；任务权威、预算与最后只读恢复仍在控制 PG。AI Outbox 清理由其独立安全位点约束。
+- `CLIENT_CACHE_ENABLED` 和各源域 `cache_domains.conditional_enabled` 分开控制；新增迁移默认不开304。先迁移、运行 `cache-reader-init`、审计所有 writer/回填和 v3，再用 `cache-domain-admin {core|ai} enable` 激活。故障回退用 disable，失信换代用 rotate，工具等旧租约退出且不清 Redis，不降级 writer 或删除版本/回执。详见根目录 `CLIENT_CACHE_REDIS_ETAG_EXECUTION_2026-11-21.md`。
+- 原 owner content/ACL epoch 仍供 core/AI 授权使用，不能随旧 drive 读缓存删除。权限、配额、对象引用、新签发访问能力始终核对事实；公开分享下载仍经每次授权的代理。embedding 等独立缓存保留。
 - 事务内互斥用 PG advisory lock（`platform/dblock`）。新异步模块/扫描租约位于控制 PG；Redis 不参与异步执行权威。配额热行是 `user_quota_usage.occupied_bytes`，身份行不再承接日常占用更新。
 
 ### 配置
@@ -154,3 +158,5 @@ v1 控制协议升级用 `async-handover inspect/transfer/activate`：停旧写�
 ### 前端
 
 `web/` 是 Create React App 项目（React 18、Ant Design 5、JavaScript）。开发时 `src/setupProxy.js` 把 `/api` 代理到 API、把 `/storage` 代理到 MinIO，和线上 Nginx 的同源布局一致。
+
+客户端读缓存实现位于 `web/src/cache/`，页面/弹窗通过共享 services 使用同一个读取仓库。缓存按账号及 core/AI 独立 epoch 隔离；logout/切账号同步中止旧会话并用 IndexedDB fence 拒绝晚写。媒体描述仅按可见需求批量请求，缩略图字节放 CacheStorage，签名 URL 仅内存按用途/节点身份短期复用；AI 状态独立受限轮询，不再嵌入目录主响应。

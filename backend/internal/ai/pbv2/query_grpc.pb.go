@@ -23,6 +23,7 @@ const (
 	AIQueryService_Ask_FullMethodName               = "/yunpan.ai.v2.AIQueryService/Ask"
 	AIQueryService_BatchCapabilities_FullMethodName = "/yunpan.ai.v2.AIQueryService/BatchCapabilities"
 	AIQueryService_GetOverview_FullMethodName       = "/yunpan.ai.v2.AIQueryService/GetOverview"
+	AIQueryService_GetCacheDomain_FullMethodName    = "/yunpan.ai.v2.AIQueryService/GetCacheDomain"
 )
 
 // AIQueryServiceClient is the client API for AIQueryService service.
@@ -33,6 +34,7 @@ type AIQueryServiceClient interface {
 	Ask(ctx context.Context, in *AskRequest, opts ...grpc.CallOption) (*AskResponse, error)
 	BatchCapabilities(ctx context.Context, in *BatchCapabilitiesRequest, opts ...grpc.CallOption) (*BatchCapabilitiesResponse, error)
 	GetOverview(ctx context.Context, in *GetOverviewRequest, opts ...grpc.CallOption) (*OverviewResponse, error)
+	GetCacheDomain(ctx context.Context, in *CacheDomainRequest, opts ...grpc.CallOption) (*CacheDomainResponse, error)
 }
 
 type aIQueryServiceClient struct {
@@ -83,6 +85,16 @@ func (c *aIQueryServiceClient) GetOverview(ctx context.Context, in *GetOverviewR
 	return out, nil
 }
 
+func (c *aIQueryServiceClient) GetCacheDomain(ctx context.Context, in *CacheDomainRequest, opts ...grpc.CallOption) (*CacheDomainResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CacheDomainResponse)
+	err := c.cc.Invoke(ctx, AIQueryService_GetCacheDomain_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AIQueryServiceServer is the server API for AIQueryService service.
 // All implementations must embed UnimplementedAIQueryServiceServer
 // for forward compatibility.
@@ -91,6 +103,7 @@ type AIQueryServiceServer interface {
 	Ask(context.Context, *AskRequest) (*AskResponse, error)
 	BatchCapabilities(context.Context, *BatchCapabilitiesRequest) (*BatchCapabilitiesResponse, error)
 	GetOverview(context.Context, *GetOverviewRequest) (*OverviewResponse, error)
+	GetCacheDomain(context.Context, *CacheDomainRequest) (*CacheDomainResponse, error)
 	mustEmbedUnimplementedAIQueryServiceServer()
 }
 
@@ -112,6 +125,9 @@ func (UnimplementedAIQueryServiceServer) BatchCapabilities(context.Context, *Bat
 }
 func (UnimplementedAIQueryServiceServer) GetOverview(context.Context, *GetOverviewRequest) (*OverviewResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOverview not implemented")
+}
+func (UnimplementedAIQueryServiceServer) GetCacheDomain(context.Context, *CacheDomainRequest) (*CacheDomainResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCacheDomain not implemented")
 }
 func (UnimplementedAIQueryServiceServer) mustEmbedUnimplementedAIQueryServiceServer() {}
 func (UnimplementedAIQueryServiceServer) testEmbeddedByValue()                        {}
@@ -206,6 +222,24 @@ func _AIQueryService_GetOverview_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIQueryService_GetCacheDomain_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CacheDomainRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIQueryServiceServer).GetCacheDomain(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIQueryService_GetCacheDomain_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIQueryServiceServer).GetCacheDomain(ctx, req.(*CacheDomainRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AIQueryService_ServiceDesc is the grpc.ServiceDesc for AIQueryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -228,6 +262,10 @@ var AIQueryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetOverview",
 			Handler:    _AIQueryService_GetOverview_Handler,
+		},
+		{
+			MethodName: "GetCacheDomain",
+			Handler:    _AIQueryService_GetCacheDomain_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

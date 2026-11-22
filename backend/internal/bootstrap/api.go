@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -19,10 +20,10 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/drive"
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/media"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
 	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/breaker"
-	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dbmetrics"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dependencies"
@@ -30,6 +31,8 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/httpapi"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/registry"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/serviceauth"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readcache"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"github.com/11bronx11/bx_yunpan/backend/internal/sharing"
 	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
 )
@@ -41,14 +44,22 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer deps.Close()
+	cacheCtx, cacheBackground := newBackgroundGroup(ctx)
+	defer cacheBackground.Close()
 	metrics := httpapi.NewMetrics(cfg.App.InstanceID)
 	dbmetrics.RegisterPool(metrics.Registry, deps.SQL, "core-api")
-	var driveService *drive.Service
-	if cfg.Cache.Enabled {
-		driveService = drive.NewServiceWithCache(deps.GORM, platformcache.NewJSONStore(deps.RedisCache, cfg.Cache.TTL, cfg.Cache.L1MaxItems, platformcache.NewMetrics(metrics.Registry)))
-	} else {
-		driveService = drive.NewService(deps.GORM)
+	sqlRequests := dbmetrics.NewRequestMetrics(metrics.Registry)
+	deps.GORM.Logger = dbmetrics.TrackRequests(deps.GORM.Logger)
+	driveService := drive.NewService(deps.GORM)
+	versions := newReadCache(deps.GORM, deps.RedisCache, cfg)
+	versions.Register(metrics.Registry)
+	cacheBackground.Go(func() { versions.Run(cacheCtx) })
+	reader := readcache.NewHTTP(versions, cfg.Sharing.Secret)
+	mutations, err := mutation.New(deps.GORM, cfg.Sharing.Secret, cfg.Sharing.ReceiptPreviousSecrets...)
+	if err != nil {
+		return err
 	}
+	mutations.AfterCommit = func(c *gin.Context, b readversions.Bundle) { versions.Sync(c.Request.Context(), b) }
 	tokens := identity.NewTokenManager(cfg.Auth)
 	identityService := identity.NewService(deps.GORM, tokens, driveService, cfg.Identity.DefaultQuotaBytes)
 	identityHTTP := identity.NewHTTP(identityService, tokens, cfg.Auth)
@@ -56,15 +67,16 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if childrenConcurrency < 1 {
 		childrenConcurrency = 1
 	}
-	driveHTTP := drive.NewHTTP(driveService, identityHTTP.Authenticate(), httpapi.LimitConcurrentRequests(childrenConcurrency))
+	driveHTTP := drive.NewHTTP(driveService, identityHTTP.Authenticate(), httpapi.LimitConcurrentRequests(childrenConcurrency)).WithReadCache(reader).WithMutations(mutations)
 	objects := objectstore.NewService(deps.GORM)
 	uploadService := upload.NewService(deps.GORM, deps.Storage, deps.Presigner, deps.Bucket, driveService, objects, identityService, cfg.Upload)
-	uploadHTTP := upload.NewHTTP(uploadService, identityHTTP.Authenticate())
+	uploadHTTP := upload.NewHTTP(uploadService, identityHTTP.Authenticate()).WithMutations(mutations)
 	mediaService := media.NewService(deps.GORM, objects, deps.Storage, deps.Presigner, deps.Bucket, cfg.Storage.ReadURLTTL)
 	fileManager := drive.NewFileManager(driveService, objects, identityService, deps.Presigner, mediaService, cfg.Storage.ReadURLTTL)
-	fileHTTP := drive.NewFileHTTP(fileManager, identityHTTP.Authenticate())
+	metrics.Registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "bx_media_signatures_total", Help: "Demand-driven file/preview signatures issued by this API."}, func() float64 { return float64(fileManager.SignatureCount()) }))
+	fileHTTP := drive.NewFileHTTP(fileManager, identityHTTP.Authenticate()).WithReadCache(reader).WithMutations(mutations)
 	sharingService := sharing.NewService(deps.GORM, driveService, objects, identityService, cfg.Sharing)
-	sharingHTTP := sharing.NewHTTP(sharingService, fileManager, identityHTTP.Authenticate()).WithStorage(deps.Storage)
+	sharingHTTP := sharing.NewHTTP(sharingService, fileManager, identityHTTP.Authenticate()).WithStorage(deps.Storage).WithReadCache(reader).WithMutations(mutations)
 	readiness := httpapi.NewReadiness(true)
 
 	aiHTTP := &aigateway.HTTP{DB: deps.GORM, Enabled: cfg.AI.Enabled, Profile: cfg.AIProfile(), QueryTimeout: cfg.AISplit.QueryTimeout, AskTimeout: cfg.AISplit.AskTimeout, Authenticate: identityHTTP.Authenticate()}
@@ -85,8 +97,25 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		defer closeRegistry()
 		aiHTTP.Client = pbv2.NewAIQueryServiceClient(conn)
 	}
-	driveHTTP.WithFileStatuses(aiHTTP.FileStatuses)
-	fileHTTP.WithFileStatuses(aiHTTP.FileStatuses)
+	aiHTTP.ReadCache = versions
+	if cfg.AI.Enabled {
+		aiCache := newReadCache(nil, deps.RedisCache, cfg)
+		aiCache.Control = func(ctx context.Context) (readversions.Domain, time.Time, error) {
+			r, e := aiHTTP.Client.GetCacheDomain(ctx, &pbv2.CacheDomainRequest{})
+			if e != nil {
+				return readversions.Domain{}, time.Time{}, e
+			}
+			epoch, e := uuid.Parse(r.Epoch)
+			if e != nil {
+				return readversions.Domain{}, time.Time{}, e
+			}
+			now, e := time.Parse(time.RFC3339Nano, r.DatabaseTime)
+			return readversions.Domain{Name: "ai", Epoch: epoch, ConditionalEnabled: r.ConditionalEnabled, ConfigurationRevision: r.ConfigurationRevision}, now, e
+		}
+		aiCache.Register(prometheus.WrapRegistererWithPrefix("ai_", metrics.Registry))
+		aiHTTP.AICache = aiCache
+		cacheBackground.Go(func() { aiCache.Run(cacheCtx) })
+	}
 
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		Environment:     cfg.App.Env,
@@ -101,7 +130,9 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		AdvisoryProbes:  deps.AdvisoryProbes(),
 		Metrics:         metrics,
 		Registrars: []func(*gin.RouterGroup){
+			func(v1 *gin.RouterGroup) { v1.Use(sqlRequests.Middleware()) },
 			identityHTTP.RegisterRoutes,
+			func(v1 *gin.RouterGroup) { mutations.RegisterRoutes(v1, identityHTTP.Authenticate()) },
 			driveHTTP.RegisterRoutes,
 			fileHTTP.RegisterRoutes,
 			uploadHTTP.RegisterRoutes,

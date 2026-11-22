@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"image"
 	"image/jpeg"
 	"io"
@@ -71,6 +72,11 @@ func ComputeThumbnail(ctx context.Context, storage *minio.Client, in asyncprotoc
 }
 
 func (s *Service) CommitAsync(tx *gorm.DB, in asyncprotocol.Input, out asyncprotocol.Output) (asyncprotocol.Decision, error) {
+	if !readversions.Batched(tx) {
+		var d asyncprotocol.Decision
+		err := readversions.Transaction(tx, func(tx *gorm.DB) error { var e error; d, e = s.CommitAsync(tx, in, out); return e })
+		return d, err
+	}
 	d := asyncprotocol.Decision{Outcome: "succeeded"}
 	if out.Noop {
 		return d, nil
@@ -91,7 +97,10 @@ func (s *Service) CommitAsync(tx *gorm.DB, in asyncprotocol.Input, out asyncprot
 			return d, q.Error
 		}
 		if q.RowsAffected == 1 {
-			return d, nil
+			if err := readversions.EnsureMedia(tx, in.ObjectID); err != nil {
+				return d, err
+			}
+			return d, readversions.Mark(tx, "readable", readversions.Media(in.ObjectID))
 		}
 		var existing Variant
 		if err := tx.Where("object_id=? AND variant_type='thumbnail' AND pipeline_version=?", in.ObjectID, thumbnailPipeline).First(&existing).Error; err != nil {

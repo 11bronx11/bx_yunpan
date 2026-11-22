@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,7 +70,7 @@ func (c *Committer) Apply(ctx context.Context, t asynccontrol.Task, r asynccontr
 	apply := func(out asyncprotocol.Output) error {
 		bounded, cancel := context.WithTimeout(ownerepoch.Background(ctx), c.timeout())
 		defer cancel()
-		return c.Business.WithContext(bounded).Transaction(func(tx *gorm.DB) error {
+		return readversions.Transaction(c.Business.WithContext(bounded), func(tx *gorm.DB) error {
 			if err := tx.Exec("SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='10s'").Error; err != nil {
 				return err
 			}
@@ -103,6 +104,10 @@ func (c *Committer) commitTx(tx *gorm.DB, t asynccontrol.Task, r asynccontrol.Re
 }
 
 func (c *Committer) commitDomain(tx *gorm.DB, t asynccontrol.Task, r commitIdentity, in asyncprotocol.Input, out asyncprotocol.Output) (decision asyncprotocol.Decision, err error) {
+	if !readversions.Batched(tx) {
+		err = readversions.Transaction(tx, func(tx *gorm.DB) error { var e error; decision, e = c.commitDomain(tx, t, r, in, out); return e })
+		return
+	}
 	if err := dblock.Transaction(tx, "async:commit:"+t.SemanticKey); err != nil {
 		return decision, err
 	}

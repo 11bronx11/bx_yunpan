@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readcache"
 	"math"
 	"mime"
 	"net/http"
@@ -21,6 +23,8 @@ import (
 )
 
 type HTTP struct {
+	read         *readcache.HTTP
+	mutations    *mutation.Coordinator
 	service      *Service
 	files        *drive.FileManager
 	authenticate gin.HandlerFunc
@@ -39,11 +43,11 @@ func NewHTTP(service *Service, files *drive.FileManager, authenticate gin.Handle
 func (h *HTTP) RegisterRoutes(v1 *gin.RouterGroup) {
 	shares := v1.Group("/shares", h.authenticate)
 	shares.GET("", h.list)
-	shares.POST("", h.create)
+	shares.POST("", h.write(h.create, true))
 	shares.GET("/:shareId", h.get)
-	shares.PATCH("/:shareId", h.update)
-	shares.DELETE("/:shareId", h.revoke)
-	shares.POST("/:shareId/import", h.importShare)
+	shares.PATCH("/:shareId", h.write(h.update, false))
+	shares.DELETE("/:shareId", h.write(h.revoke, false))
+	shares.POST("/:shareId/import", h.write(h.importShare, false))
 
 	public := v1.Group("/public/shares")
 	public.POST("/resolve", h.resolve)
@@ -81,6 +85,10 @@ func (h *HTTP) list(c *gin.Context) {
 			return
 		}
 	}
+	if h.read != nil {
+		h.readList(c, ownerID, limit)
+		return
+	}
 	shares, next, err := h.service.ListPage(c.Request.Context(), ownerID, c.DefaultQuery("status", "active"), c.Query("cursor"), limit)
 	if err != nil {
 		h.writeError(c, err)
@@ -100,6 +108,10 @@ func (h *HTTP) get(c *gin.Context) {
 		h.writeError(c, ErrNotFound)
 		return
 	}
+	if h.read != nil {
+		h.readShare(c, ownerID, shareID)
+		return
+	}
 	share, err := h.service.GetView(c.Request.Context(), ownerID, shareID)
 	if err != nil {
 		h.writeError(c, err)
@@ -110,7 +122,7 @@ func (h *HTTP) get(c *gin.Context) {
 
 func (h *HTTP) update(c *gin.Context) {
 	var request struct {
-		Version int64 `json:"version" binding:"required"`
+		Version json.Number `json:"version" binding:"required"`
 		// RawMessage distinguishes an explicit null (no expiry) from omission.
 		ExpiresAt json.RawMessage `json:"expires_at" binding:"required"`
 	}
@@ -129,11 +141,16 @@ func (h *HTTP) update(c *gin.Context) {
 		h.writeError(c, ErrNotFound)
 		return
 	}
-	if err := h.service.UpdateExpiry(c.Request.Context(), ownerID, shareID, request.Version, expiresAt); err != nil {
+	if err := h.service.UpdateExpiry(c.Request.Context(), ownerID, shareID, parseNodeVersion(request.Version), expiresAt); err != nil {
 		h.writeError(c, err)
 		return
 	}
-	h.get(c)
+	view, err := h.service.GetView(c.Request.Context(), ownerID, shareID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, shareViewResponse(view))
 }
 
 func (h *HTTP) revoke(c *gin.Context) {
@@ -143,7 +160,16 @@ func (h *HTTP) revoke(c *gin.Context) {
 		h.writeError(c, ErrNotFound)
 		return
 	}
-	if err := h.service.RevokeWithContext(c.Request.Context(), ownerID, shareID); err != nil {
+	var expected []int64
+	if h.mutations != nil {
+		version, err := strconv.ParseInt(c.GetHeader("If-Match"), 10, 64)
+		if err != nil || version < 1 {
+			h.writeError(c, ErrInvalidInput)
+			return
+		}
+		expected = []int64{version}
+	}
+	if err := h.service.RevokeWithContext(c.Request.Context(), ownerID, shareID, expected...); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -330,7 +356,7 @@ func shareResponse(share Share) gin.H {
 	return gin.H{
 		"id": share.ID, "file_id": share.FileEntryID, "expires_at": share.ExpiresAt,
 		"revoked_at": share.RevokedAt, "created_at": share.CreatedAt,
-		"version": share.Version, "file_name": share.FileName, "mime_type": share.MimeType,
+		"version": strconv.FormatInt(share.Version, 10), "file_name": share.FileName, "mime_type": share.MimeType,
 		"source_deleted_at": share.SourceDeletedAt,
 	}
 }
@@ -347,3 +373,5 @@ func publicShareResponse(share Share, file drive.FileView) gin.H {
 		"size_bytes": file.SizeBytes, "mime_type": file.MimeType, "expires_at": share.ExpiresAt,
 	}
 }
+
+func parseNodeVersion(n json.Number) int64 { v, _ := n.Int64(); return v }

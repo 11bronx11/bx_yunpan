@@ -3,10 +3,12 @@ package drive
 import (
 	"context"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"mime"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dblock"
@@ -27,12 +29,13 @@ type LogicalUsage interface {
 }
 
 type FileManager struct {
-	drive      *Service
-	objects    *objectstore.Service
-	quota      LogicalUsage
-	presigner  *storageurl.Presigner
-	variant    PreviewVariant
-	readURLTTL time.Duration
+	signingCalls atomic.Uint64
+	drive        *Service
+	objects      *objectstore.Service
+	quota        LogicalUsage
+	presigner    *storageurl.Presigner
+	variant      PreviewVariant
+	readURLTTL   time.Duration
 }
 
 type PreviewVariant interface {
@@ -67,7 +70,7 @@ func (m *FileManager) MoveWithContext(ctx context.Context, ownerID, fileID, targ
 // 让异步 GC 能续接同一条 trace。
 func (m *FileManager) Delete(ctx context.Context, ownerID, fileID uuid.UUID, version int64) error {
 	var folderID uuid.UUID
-	err := m.drive.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, m.drive.db), func(tx *gorm.DB) error {
 		var snapshot FileEntry
 		if err := tx.Where("id=? AND owner_id=?", fileID, ownerID).First(&snapshot).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -110,11 +113,17 @@ func (m *FileManager) Delete(ctx context.Context, ownerID, fileID uuid.UUID, ver
 		}
 		// Mark every historical share in the same transaction as the source
 		// tombstone. Snapshot metadata stays intact; only the first delete writes.
-		if err := tx.Exec(`UPDATE shares SET source_deleted_at = ?,
+		shareUpdate := tx.Exec(`UPDATE shares SET source_deleted_at = ?,
 			version = version + 1, updated_at = ?
 			WHERE file_entry_id = ? AND owner_id = ? AND source_deleted_at IS NULL`,
-			now, now, fileID, ownerID).Error; err != nil {
-			return err
+			now, now, fileID, ownerID)
+		if shareUpdate.Error != nil {
+			return shareUpdate.Error
+		}
+		if shareUpdate.RowsAffected > 0 {
+			if err := readversions.Mark(tx, "readable", readversions.Shares(ownerID)); err != nil {
+				return err
+			}
 		}
 		remaining, err := m.objects.ReleaseReference(tx, entry.ObjectID)
 		if err != nil {
@@ -125,6 +134,12 @@ func (m *FileManager) Delete(ctx context.Context, ownerID, fileID uuid.UUID, ver
 			return err
 		}
 		if err := m.quota.RemoveLogicalUsage(tx, ownerID, object.SizeBytes); err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, folderID)); err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "deleted", readversions.File(ownerID, fileID)); err != nil {
 			return err
 		}
 		if err := outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
@@ -146,10 +161,6 @@ func (m *FileManager) Delete(ctx context.Context, ownerID, fileID uuid.UUID, ver
 		}
 		return nil
 	})
-	if err == nil {
-		m.drive.clearFile(ownerID, fileID)
-		m.drive.clearFolder(ownerID, folderID)
-	}
 	return err
 }
 
@@ -164,6 +175,7 @@ func (m *FileManager) DownloadURL(ctx context.Context, ownerID, fileID uuid.UUID
 	}
 	expiresAt := time.Now().UTC().Add(m.readURLTTL)
 	params := url.Values{"response-content-disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": file.Name})}}
+	m.signingCalls.Add(1)
 	presigned, err := m.presigner.PresignedGetObject(ctx, object.Bucket, object.ObjectKey, m.readURLTTL, params)
 	if err != nil {
 		return "", time.Time{}, err
@@ -202,6 +214,7 @@ func (m *FileManager) Preview(ctx context.Context, ownerID, fileID uuid.UUID) (s
 		contentType = "text/plain; charset=utf-8"
 	}
 	params := url.Values{"response-content-type": {contentType}, "response-content-disposition": {"inline"}}
+	m.signingCalls.Add(1)
 	presigned, err := m.presigner.PresignedGetObject(ctx, object.Bucket, object.ObjectKey, m.readURLTTL, params)
 	if err != nil {
 		return "", "", time.Time{}, err
@@ -222,3 +235,6 @@ func previewKind(mimeType string) string {
 		return "unsupported"
 	}
 }
+
+// SignatureCount exposes bounded aggregate instrumentation without file labels.
+func (m *FileManager) SignatureCount() uint64 { return m.signingCalls.Load() }

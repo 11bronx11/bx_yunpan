@@ -153,8 +153,24 @@ paths:
       tags: [Drive]
       summary: Get the stable root folder
       operationId: getRootFolder
+      parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: Root folder
           content:
             application/json:
@@ -169,10 +185,14 @@ paths:
       description: >-
         Directories precede files. Within each kind, items are ordered by
         normalized name and ID in the requested direction. Cursors are bound
-        to the owner, folder, sort, and committed content/ACL epochs. A stale
+        to protocol, epoch, owner, folder, children_revision, sort, limit and page anchor. A stale
         cursor returns 409 (drive.cursor_stale); restart from the first page.
       operationId: listFolderChildren
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - $ref: '#/components/parameters/FolderId'
         - name: cursor
           in: query
@@ -182,7 +202,18 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Sort'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: Folder children
           content:
             application/json:
@@ -205,13 +236,20 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateFolderRequest'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      description: |
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
         '201':
-          description: Folder created
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Folder'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -222,6 +260,7 @@ paths:
       summary: Rename a folder
       operationId: updateFolder
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FolderId'
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -230,13 +269,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RenameRequest'
+      description: Idempotency-Key success is a MutationResult envelope; same-Key replay never executes effects again. Expired receipt payload returns 410 and retains the identity barrier.
       responses:
         '200':
-          description: Folder updated
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Folder'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '409':
           $ref: '#/components/responses/Conflict'
         '404':
@@ -246,11 +287,21 @@ paths:
       summary: Delete an empty folder
       operationId: deleteFolder
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FolderId'
         - $ref: '#/components/parameters/IfMatch'
+      description: |
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
-        '204':
-          description: Empty folder deleted
+        '200':
+          description: Committed mutation or original replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '409':
           $ref: '#/components/responses/Conflict'
         '404':
@@ -261,6 +312,7 @@ paths:
       summary: Move a folder
       operationId: moveFolder
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FolderId'
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -269,13 +321,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/MoveRequest'
+      description: Idempotency-Key success is a MutationResult envelope; same-Key replay never executes effects again. Expired receipt payload returns 410 and retains the identity barrier.
       responses:
         '200':
-          description: Folder moved
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Folder'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -286,9 +340,24 @@ paths:
       summary: Get the path from root to a folder
       operationId: getFolderBreadcrumb
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - $ref: '#/components/parameters/FolderId'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: Ordered root-to-folder path
           content:
             application/json:
@@ -302,9 +371,24 @@ paths:
       summary: Get file metadata
       operationId: getFile
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - $ref: '#/components/parameters/FileId'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: File metadata
           content:
             application/json:
@@ -317,6 +401,7 @@ paths:
       summary: Rename a file
       operationId: updateFile
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FileId'
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -325,13 +410,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RenameRequest'
+      description: Idempotency-Key success is a MutationResult envelope; same-Key replay never executes effects again. Expired receipt payload returns 410 and retains the identity barrier.
       responses:
         '200':
-          description: File updated
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/FileEntry'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '409':
           $ref: '#/components/responses/Conflict'
     delete:
@@ -339,11 +426,21 @@ paths:
       summary: Delete a file entry
       operationId: deleteFile
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FileId'
         - $ref: '#/components/parameters/IfMatch'
+      description: |
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
-        '204':
-          description: File entry deleted
+        '200':
+          description: Committed mutation or original replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/files/{fileId}/move:
@@ -352,6 +449,7 @@ paths:
       summary: Move a file
       operationId: moveFile
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/FileId'
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -360,13 +458,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/MoveRequest'
+      description: Idempotency-Key success is a MutationResult envelope; same-Key replay never executes effects again. Expired receipt payload returns 410 and retains the identity barrier.
       responses:
         '200':
-          description: File moved
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/FileEntry'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/files/{fileId}/download-url:
@@ -440,11 +540,12 @@ paths:
               $ref: '#/components/schemas/CreateUploadRequest'
       responses:
         '201':
-          description: Instant upload or multipart session created
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/CreateUploadResponse'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '409':
           description: >-
             Upload rejected with upload.name_conflict when the target folder already contains
@@ -557,6 +658,10 @@ paths:
       summary: List shares by lifecycle status (10 per page by default)
       operationId: listShares
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - name: status
           in: query
           description: Lifecycle states are disjoint; source deletion takes precedence. Cursors are bound to this filter.
@@ -573,7 +678,18 @@ paths:
             maximum: 100
             default: 10
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: Shares
           content:
             application/json:
@@ -591,13 +707,20 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateShareRequest'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      description: |
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
         '201':
-          description: Share created; share_key is returned only in this response
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/CreateShareResponse'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '422':
           $ref: '#/components/responses/ValidationError'
   /api/v1/shares/{shareId}:
@@ -606,9 +729,24 @@ paths:
       summary: Get a share owned by the current user
       operationId: getShare
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - $ref: '#/components/parameters/ShareId'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: Share
           content:
             application/json:
@@ -621,10 +759,21 @@ paths:
       summary: Revoke an active share; inactive shares are read-only
       operationId: revokeShare
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/ShareId'
+        - $ref: '#/components/parameters/IfMatch'
+      description: |
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
-        '204':
-          description: Share revoked
+        '200':
+          description: Committed mutation or original replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '409':
           description: Share is already expired, revoked, or its source is deleted (share.inactive)
         '404':
@@ -634,6 +783,7 @@ paths:
       summary: Update active share expiry; expired and revoked shares are read-only
       operationId: updateShare
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/ShareId'
       requestBody:
         required: true
@@ -641,13 +791,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateShareRequest'
+      description: Idempotency-Key success is a MutationResult envelope; same-Key replay never executes effects again. Expired receipt payload returns 410 and retains the identity barrier.
       responses:
         '200':
-          description: Updated share
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Share'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; Key barrier remains and automatic replay with a new Key is forbidden
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -730,10 +882,6 @@ paths:
     post:
       tags: [Shares]
       summary: Import a share into the current user's drive
-      description: |
-        Availability is checked again when importing. A 404 uses share.not_found,
-        share.source_deleted, share.expired, share.revoked, or share.access_expired.
-        Resolve the key again if the short-lived access token has expired.
       operationId: importShare
       security:
         - bearerAuth: []
@@ -747,13 +895,22 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ImportShareRequest'
+      description: |
+        Availability is checked again when importing. A 404 uses share.not_found,
+        share.source_deleted, share.expired, share.revoked, or share.access_expired.
+        Resolve the key again if the short-lived access token has expired.
+
+        Idempotency-Key is required. Success returns MutationResult. The Key is unique across actions for the principal.
+        Same-Key replay returns the original committed result even after source expiry/deletion; a different request is 409.
+        Expired payload is 410 and the Key remains a non-executable barrier. Success remains committed when cache sync fails.
       responses:
         '201':
-          description: Share imported or prior idempotent result returned
+          description: Committed mutation or original replay
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ImportShareResponse'
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '410':
+          description: Receipt payload expired; confirm resource state, do not replay with a new Key automatically
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -825,9 +982,24 @@ paths:
       summary: Get AI indexing status and summary for a file
       operationId: getFileAI
       parameters:
+        - $ref: '#/components/parameters/ClientCacheProtocol'
+        - $ref: '#/components/parameters/CacheEpoch'
+        - $ref: '#/components/parameters/MinScopeRevision'
+        - $ref: '#/components/parameters/IfNoneMatch'
         - $ref: '#/components/parameters/FileId'
       responses:
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '503':
+          $ref: '#/components/responses/ReadUnavailable'
         '200':
+          headers:
+            ETag: {schema: {type: string}}
+            X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+            X-Cache-Epoch: {schema: {type: string, format: uuid}}
+            X-Scope-Revision: {schema: {type: string}}
+            X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+            X-Cache-Next-Boundary: {schema: {type: string, format: date-time}}
           description: AI document state
           content:
             application/json:
@@ -1010,6 +1182,87 @@ paths:
                 type: string
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/operations/{idempotencyKey}:
+    get:
+      tags: [Operations]
+      operationId: getMutationReceipt
+      summary: Confirm the current principal's committed operation
+      parameters:
+        - name: idempotencyKey
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Original committed result; Cache-Control no-store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MutationResult'}
+        '404':
+          description: No success observed; this does not authorize retrying with a fresh Key
+        '410':
+          description: Payload expired; durable Key identity barrier remains
+  /api/v1/files/media-descriptors:
+    post:
+      tags: [Drive]
+      operationId: batchMediaDescriptors
+      summary: Validate visible thumbnail identities and lazily acquire URLs per item
+      description: |
+        At most 100 entries. Same identity with local bytes never signs or downloads again.
+        URL acquisition requires current authorization; descriptor hits use bounded Redis proofs.
+        URL expiry never invalidates a directory page. Only thumbnail-v1 is supported.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {$ref: '#/components/schemas/MediaDescriptorRequest'}
+      responses:
+        '200':
+          description: Per-item unchanged/changed/not_ready/unsupported/not_found/unavailable; no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  epoch: {type: string, format: uuid}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/MediaDescriptor'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/ReadUnavailable'}
+  /api/v1/files/ai-statuses:
+    post:
+      tags: [AI]
+      operationId: batchFileAIStatuses
+      summary: Read independent statuses for at most 100 visible files
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_ids]
+              properties:
+                file_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: Available per-file statuses and poll_after_ms; no-store
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '503': {$ref: '#/components/responses/ReadUnavailable'}
 components:
   securitySchemes:
     bearerAuth:
@@ -1021,6 +1274,26 @@ components:
       in: header
       name: X-Share-Token
   parameters:
+    ClientCacheProtocol:
+      name: X-Client-Cache-Protocol
+      in: header
+      description: Explicit application-managed conditional response protocol
+      schema: {type: string, enum: ['1']}
+    CacheEpoch:
+      name: X-Cache-Epoch
+      in: header
+      description: Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+      schema: {type: string, format: uuid}
+    MinScopeRevision:
+      name: X-Min-Scope-Revision
+      in: header
+      description: Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+      schema: {$ref: '#/components/schemas/ReadRevision'}
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: HTTP weak entity-tag comparison; legal multiple values accepted
+      schema: {type: string}
     FolderId:
       name: folderId
       in: path
@@ -1078,12 +1351,14 @@ components:
       required: true
       schema:
         type: string
-        format: uuid
+        minLength: 1
+        maxLength: 128
+        pattern: '^[!-~]+$'
     IfMatch:
       name: If-Match
       in: header
       required: true
-      description: Current numeric resource version
+      description: Exact decimal node version; a directory page ETag is not a write precondition
       schema:
         type: string
         pattern: '^[0-9]+$'
@@ -1095,6 +1370,21 @@ components:
         type: string
         format: uri
   responses:
+    NotModified:
+      description: Empty body; trusted unchanged representation; Cache-Control private, no-cache
+      headers:
+        ETag: {schema: {type: string}}
+        X-Cache-Epoch: {schema: {type: string, format: uuid}}
+        X-Cache-Protocol: {schema: {type: string, enum: ['1']}}
+        X-Cache-Valid-Until: {schema: {type: string, format: date-time}}
+        X-Scope-Revision: {schema: {$ref: '#/components/schemas/ReadRevision'}}
+    ReadUnavailable:
+      description: Authoritative fallback unavailable or budget exhausted; preserve the old client page as unconfirmed
+      headers:
+        Retry-After: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
     Unauthorized:
       description: Authentication or token validation failed
       content:
@@ -1142,6 +1432,62 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    ReadRevision:
+      type: string
+      description: Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+      pattern: '^[1-9][0-9]{0,18}$'
+    ReadScope:
+      type: object
+      required: [type, owner_id, resource_id, revision, state]
+      properties:
+        type: {type: string, enum: [directory, file, tree, shares, media, ai]}
+        owner_id: {$ref: '#/components/schemas/UUID'}
+        resource_id: {$ref: '#/components/schemas/UUID'}
+        revision: {$ref: '#/components/schemas/ReadRevision'}
+        state: {type: string, enum: [readable, deleted]}
+    MutationResult:
+      type: object
+      required: [operation_id, result, affected_scopes, epoch, receipt_expires_at]
+      properties:
+        operation_id: {$ref: '#/components/schemas/UUID'}
+        result: {type: object, additionalProperties: true}
+        affected_scopes:
+          type: array
+          items: {$ref: '#/components/schemas/ReadScope'}
+        epoch: {$ref: '#/components/schemas/UUID'}
+        receipt_expires_at: {$ref: '#/components/schemas/Timestamp'}
+    ReadSnapshot:
+      type: object
+      properties:
+        epoch: {$ref: '#/components/schemas/UUID'}
+        folder_id: {$ref: '#/components/schemas/UUID'}
+        children_revision: {$ref: '#/components/schemas/ReadRevision'}
+        shares_revision: {$ref: '#/components/schemas/ReadRevision'}
+        temporal_revision: {type: string}
+        next_boundary_at: {type: string, format: date-time, nullable: true}
+    MediaDescriptorRequest:
+      type: object
+      required: [entry_id, variant]
+      properties:
+        entry_id: {$ref: '#/components/schemas/UUID'}
+        variant: {type: string, enum: [thumbnail-v1]}
+        cached_identity: {type: string}
+        has_bytes: {type: boolean, default: false}
+        has_valid_url: {type: boolean, default: false}
+        acquire_url_if_needed: {type: boolean, default: false}
+    MediaDescriptor:
+      type: object
+      required: [entry_id, state]
+      properties:
+        entry_id: {$ref: '#/components/schemas/UUID'}
+        state: {type: string, enum: [unchanged, changed, not_ready, unsupported, not_found, unavailable]}
+        identity: {type: string}
+        object_id: {$ref: '#/components/schemas/UUID'}
+        content_generation: {$ref: '#/components/schemas/ReadRevision'}
+        variant_revision: {$ref: '#/components/schemas/ReadRevision'}
+        valid_until: {$ref: '#/components/schemas/Timestamp'}
+        url: {type: string, format: uri}
+        expires_at: {$ref: '#/components/schemas/Timestamp'}
     UUID:
       type: string
       format: uuid
@@ -1287,9 +1633,11 @@ components:
           $ref: '#/components/schemas/NullableUUID'
         name:
           type: string
+        node_version:
+          $ref: '#/components/schemas/ReadRevision'
         version:
-          type: integer
-          format: int64
+          type: string
+          pattern: '^[1-9][0-9]*$'
         created_at:
           $ref: '#/components/schemas/Timestamp'
         updated_at:
@@ -1317,18 +1665,13 @@ components:
           minimum: 0
         mime_type:
           type: string
-        thumbnail_url:
-          type: string
-          format: uri
-          nullable: true
-        ai_status:
-          type: string
-          description: Aggregated AI index status; processing includes queued builds, failed includes unsupported file types and file size limits. Unavailable status reads may omit this field.
-          enum: [missing, processing, indexed, failed]
-          nullable: true
+        content_generation:
+          $ref: '#/components/schemas/ReadRevision'
+        node_version:
+          $ref: '#/components/schemas/ReadRevision'
         version:
-          type: integer
-          format: int64
+          type: string
+          pattern: '^[1-9][0-9]*$'
         created_at:
           $ref: '#/components/schemas/Timestamp'
         updated_at:
@@ -1343,6 +1686,7 @@ components:
       type: object
       required: [items, page]
       properties:
+        snapshot: {$ref: '#/components/schemas/ReadSnapshot'}
         items:
           type: array
           items:
@@ -1468,6 +1812,13 @@ components:
         completed_object_id:
           $ref: '#/components/schemas/NullableUUID'
         completed_entry_id:
+          $ref: '#/components/schemas/NullableUUID'
+        completed_directory_revision:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+          nullable: true
+          description: Exact revision persisted with final entry commit; old completed sessions may omit it
+        completed_cache_epoch:
           $ref: '#/components/schemas/NullableUUID'
         error_code:
           type: string
@@ -1623,8 +1974,8 @@ components:
           type: string
           enum: [active, expired, revoked, source_deleted]
         version:
-          type: integer
-          format: int64
+          type: string
+          pattern: '^[1-9][0-9]*$'
           minimum: 1
         expires_at:
           $ref: '#/components/schemas/NullableTimestamp'
@@ -1656,8 +2007,8 @@ components:
       required: [version, expires_at]
       properties:
         version:
-          type: integer
-          format: int64
+          type: string
+          pattern: '^[1-9][0-9]*$'
           minimum: 1
         expires_at:
           $ref: '#/components/schemas/NullableTimestamp'

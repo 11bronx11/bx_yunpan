@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	ReadCache ReadCache
 	Role      string
 	AISplit   AISplit
 	Async     Async
@@ -158,8 +159,9 @@ type Search struct {
 }
 
 type Sharing struct {
-	Secret    string
-	AccessTTL time.Duration
+	ReceiptPreviousSecrets []string
+	Secret                 string
+	AccessTTL              time.Duration
 }
 
 // Tracing 描述 OpenTelemetry 接入参数。
@@ -276,7 +278,7 @@ func LoadForRole(role string) (Config, error) {
 		postgresPrimaryDSN = env("POSTGRES_DSN", "postgres://yunpan:yunpan@127.0.0.1:5432/yunpan?sslmode=disable")
 	}
 	cfg := Config{
-		Role: role, Async: loadAsync(), AISplit: loadAISplit(),
+		Role: role, Async: loadAsync(), AISplit: loadAISplit(), ReadCache: loadReadCache(),
 		App: App{
 			Env:        env("APP_ENV", "development"),
 			LogLevel:   env("LOG_LEVEL", "info"),
@@ -389,8 +391,9 @@ func LoadForRole(role string) (Config, error) {
 			ExternalFallback: envBool("SEARCH_EXTERNAL_FALLBACK", true),
 		},
 		Sharing: Sharing{
-			Secret:    env("SHARE_SECRET", "bx-yunpan-development-share-secret"),
-			AccessTTL: envDuration("SHARE_ACCESS_TTL", 15*time.Minute),
+			ReceiptPreviousSecrets: envList("MUTATION_RECEIPT_PREVIOUS_SECRETS", nil),
+			Secret:                 env("SHARE_SECRET", "bx-yunpan-development-share-secret"),
+			AccessTTL:              envDuration("SHARE_ACCESS_TTL", 15*time.Minute),
 		},
 		AI: AI{
 			Enabled:                     envBool("AI_ENABLED", true),
@@ -478,11 +481,20 @@ func LoadForRole(role string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.ReadCache.Enabled && c.Async.ProtocolVersion != 3 {
+		return errors.New("CLIENT_CACHE_ENABLED requires v3; activate control handover before conditional reads")
+	}
+	if c.Role == "api" && c.ReadCache.Enabled && c.ReadCache.FallbackConcurrency >= c.Postgres.MaxOpenConns {
+		return errors.New("read cache fallback concurrency must reserve business write connections")
+	}
+	if err := c.ReadCache.validate(); err != nil {
+		return err
+	}
 	if isSplitRole(c.Role) {
 		return c.validateAISplit()
 	}
 	switch c.Role {
-	case "async-control", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
+	case "cache-worker", "async-control", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
 		return c.validateAsync()
 	case "aisvc", "search-indexer":
 		if c.Role != "aisvc" || c.AIService.Role != "query" {

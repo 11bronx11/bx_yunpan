@@ -4,6 +4,8 @@ import { CalendarOutlined, StopOutlined } from '@ant-design/icons';
 import { listShares, revokeShare } from '../services/share';
 import { FileTypeBadge, fileTypeLabel, PageHeader, ProductPage, StatusTag } from '../components/design/ProductUI';
 import ShareModal, { formatShareExpiry } from '../components/ShareModal';
+import { subscribeScope } from '../cache/repository';
+import { cacheSession } from '../cache/session';
 
 const PAGE_SIZE = 10;
 const tabs = [
@@ -24,6 +26,7 @@ export default function Shares() {
   const expiryWidth = screens.lg ? 332 : 210;
   const [items, setItems] = useState([]);
   const [page, setPage] = useState({});
+  const [boundary, setBoundary] = useState(null);
   const [query, setQuery] = useState({ status: 'active', cursors: [''], index: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -39,8 +42,9 @@ export default function Shares() {
     try {
       const result = await listShares({ status: query.status, cursor: query.cursors[query.index], limit: PAGE_SIZE, signal: controller.signal });
       if (controller.signal.aborted) return;
-      setItems(result.items); setPage(result.page || {}); setNow(Date.now());
+      setItems(result.items); setPage(result.page || {}); setBoundary(result.snapshot?.next_boundary_at || null); setNow(Date.now());
     } catch (err) {
+      if (!controller.signal.aborted && err.code === 'share.cursor_stale') { setQuery(current => ({ status: current.status, cursors: [''], index: 0 })); return; }
       if (!controller.signal.aborted && err.name !== 'AbortError') {
         const text = err.message || '分享列表加载失败';
         setError(text);
@@ -56,12 +60,18 @@ export default function Shares() {
     setQuery(current => ({ status: current.status, cursors: [''], index: 0 }));
   }, []);
   useEffect(() => {
-    if (query.status !== 'active') return;
-    const future = items.map(item => new Date(item.expires_at).valueOf()).filter(value => value > Date.now());
+    const future = [...items.map(item => new Date(item.expires_at).valueOf()), Date.parse(boundary || '')].filter(value => value > Date.now());
     if (!future.length) return;
     const timer = setTimeout(refresh, Math.min(Math.min(...future) - Date.now() + 50, 2147483647));
     return () => clearTimeout(timer);
-  }, [items, query.status, refresh]);
+  }, [items, boundary, refresh]);
+  useEffect(() => {
+    if (!cacheSession.userId) return undefined;
+    const reload = () => { if (document.visibilityState !== 'hidden') void load(); };
+    const unsubscribe = subscribeScope('shares', cacheSession.userId, reload);
+    const timer = setInterval(reload, 30000); window.addEventListener('focus', reload); window.addEventListener('online', reload);
+    return () => { unsubscribe(); clearInterval(timer); window.removeEventListener('focus', reload); window.removeEventListener('online', reload); };
+  }, [load]);
   const changeTab = status => {
     request.current?.abort(); setLoading(true); setItems([]); setPage({}); setError(''); setEditing(null);
     setQuery({ status, cursors: [''], index: 0 });
@@ -77,7 +87,7 @@ export default function Shares() {
     if (pendingRevokes.current.has(share.id)) return;
     if (shareStatus(share) !== 'active') { refresh(); return; }
     pendingRevokes.current.add(share.id); setRevoking([...pendingRevokes.current]);
-    try { await revokeShare(share.id); message.success('分享已取消'); refresh(); }
+    try { await revokeShare(share.id, share.version); message.success('分享已取消'); refresh(); }
     catch (err) { message.error(err.message || '取消分享失败'); refresh(); }
     finally { pendingRevokes.current.delete(share.id); setRevoking([...pendingRevokes.current]); }
   };

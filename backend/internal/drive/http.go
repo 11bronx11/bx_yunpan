@@ -1,8 +1,9 @@
 package drive
 
 import (
-	"context"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readcache"
 	"net/http"
 	"strconv"
 
@@ -13,21 +14,18 @@ import (
 )
 
 type HTTP struct {
+	read            *readcache.HTTP
+	mutations       *mutation.Coordinator
 	service         *Service
 	authenticate    gin.HandlerFunc
 	childrenLimiter gin.HandlerFunc
-	fileStatuses    func(context.Context, uuid.UUID, []FileView)
-}
-
-// WithFileStatuses enriches authorized HTTP results after reading core metadata.
-// AI availability must not prevent listing a directory.
-func (h *HTTP) WithFileStatuses(load func(context.Context, uuid.UUID, []FileView)) *HTTP {
-	h.fileStatuses = load
-	return h
 }
 
 func NewHTTP(service *Service, authenticate gin.HandlerFunc, childrenLimiter ...gin.HandlerFunc) *HTTP {
 	h := &HTTP{service: service, authenticate: authenticate}
+	if service != nil {
+		h.read = readcache.NewHTTP(readcache.New(service.db, nil, readcache.Defaults()), "internal-snapshot-cursor")
+	}
 	if len(childrenLimiter) > 0 {
 		h.childrenLimiter = childrenLimiter[0]
 	}
@@ -43,16 +41,15 @@ func (h *HTTP) RegisterRoutes(v1 *gin.RouterGroup) {
 		folders.GET("/:folderId/children", h.childrenLimiter, h.children)
 	}
 	folders.GET("/:folderId/breadcrumb", h.breadcrumb)
-	folders.POST("", h.create)
-	folders.PATCH("/:folderId", h.rename)
-	folders.POST("/:folderId/move", h.move)
-	folders.DELETE("/:folderId", h.delete)
+	folders.POST("", h.write(h.create))
+	folders.PATCH("/:folderId", h.write(h.rename))
+	folders.POST("/:folderId/move", h.write(h.move))
+	folders.DELETE("/:folderId", h.write(h.delete))
 }
 
 func (h *HTTP) root(c *gin.Context) {
 	ownerID, _ := httpapi.PrincipalID(c)
-	folder, err := h.service.Root(ownerID)
-	h.writeFolder(c, http.StatusOK, folder, err)
+	h.readRoot(c, ownerID)
 }
 
 func (h *HTTP) children(c *gin.Context) {
@@ -71,22 +68,7 @@ func (h *HTTP) children(c *gin.Context) {
 		}
 		limit = parsed
 	}
-	folders, files, hasMore, nextCursor, err := h.service.ChildrenPage(c.Request.Context(), ownerID, folderID, c.Query("cursor"), limit, c.Query("sort"))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	if h.fileStatuses != nil {
-		h.fileStatuses(c.Request.Context(), ownerID, files)
-	}
-	items := make([]gin.H, 0, len(folders)+len(files))
-	for _, folder := range folders {
-		items = append(items, folderResponse(folder))
-	}
-	for _, file := range files {
-		items = append(items, FileResponse(file))
-	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "page": gin.H{"has_more": hasMore, "next_cursor": nextCursor}})
+	h.readChildren(c, ownerID, folderID, limit)
 }
 
 func (h *HTTP) breadcrumb(c *gin.Context) {
@@ -96,16 +78,7 @@ func (h *HTTP) breadcrumb(c *gin.Context) {
 		h.writeError(c, ErrNotFound)
 		return
 	}
-	folders, err := h.service.Breadcrumb(ownerID, folderID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	items := make([]gin.H, 0, len(folders))
-	for _, folder := range folders {
-		items = append(items, folderResponse(folder))
-	}
-	c.JSON(http.StatusOK, gin.H{"items": items})
+	h.readBreadcrumb(c, ownerID, folderID)
 }
 
 func (h *HTTP) create(c *gin.Context) {
@@ -219,7 +192,7 @@ func folderResponse(folder Folder) gin.H {
 		"owner_id":   folder.OwnerID,
 		"parent_id":  folder.ParentID,
 		"name":       folder.Name,
-		"version":    folder.Version,
+		"version":    strconv.FormatInt(folder.Version, 10),
 		"created_at": folder.CreatedAt,
 		"updated_at": folder.UpdatedAt,
 	}
@@ -235,7 +208,7 @@ func FileResponse(file FileView) gin.H {
 		"name":       file.Name,
 		"size_bytes": file.SizeBytes,
 		"mime_type":  file.MimeType,
-		"version":    file.Version,
+		"version":    strconv.FormatInt(file.Version, 10),
 		"created_at": file.CreatedAt,
 		"updated_at": file.UpdatedAt,
 	}

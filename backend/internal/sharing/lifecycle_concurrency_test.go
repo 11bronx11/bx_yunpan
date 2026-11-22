@@ -282,7 +282,7 @@ func TestShareExactDeadlineIsInactive(t *testing.T) {
 	}
 }
 
-func TestShareExpiryRecheckedAfterOwnerEpochLockWait(t *testing.T) {
+func TestShareExpiryRecheckedAfterSourceLockWait(t *testing.T) {
 	for _, operation := range []string{"update", "revoke"} {
 		t.Run(operation, func(t *testing.T) {
 			f := seedShare(t, true)
@@ -301,7 +301,7 @@ func TestShareExpiryRecheckedAfterOwnerEpochLockWait(t *testing.T) {
 			}
 			tx := f.db.Begin()
 			defer tx.Rollback()
-			if err := tx.Exec("SELECT 1 FROM owner_content_epochs WHERE owner_id = ? FOR UPDATE", f.owner).Error; err != nil {
+			if err := tx.Exec("SELECT 1 FROM file_entries WHERE id = ? FOR UPDATE", f.file.ID).Error; err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -314,13 +314,13 @@ func TestShareExpiryRecheckedAfterOwnerEpochLockWait(t *testing.T) {
 					done <- f.s.RevokeWithContext(ctx, f.owner, share.ID)
 				}
 			}()
-			waitForRowLock(t, f.db, "owner_content_epochs")
+			waitForRowLock(t, f.db, "file_entries")
 			waitForDatabaseTime(t, f.db, expiry)
 			if err := tx.Commit().Error; err != nil {
 				t.Fatal(err)
 			}
 			if err := <-done; !errors.Is(err, ErrInactive) {
-				t.Fatalf("mutated after epoch wait: %v", err)
+				t.Fatalf("mutated after source wait: %v", err)
 			}
 			var after int64
 			if err := f.db.Raw("SELECT acl_epoch FROM owner_content_epochs WHERE owner_id = ?", f.owner).Scan(&after).Error; err != nil {

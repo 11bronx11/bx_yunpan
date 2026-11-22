@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"strings"
 	"time"
 
@@ -85,7 +86,7 @@ func (c *Committer) ApplyDirect(ctx context.Context, t asynccontrol.Task, out as
 	defer cancel()
 	var decision asyncprotocol.Decision
 	apply := func() error {
-		return c.Business.WithContext(bounded).Transaction(func(tx *gorm.DB) error {
+		return readversions.Transaction(c.Business.WithContext(bounded), func(tx *gorm.DB) error {
 			if e := tx.Exec("SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='10s'").Error; e != nil {
 				return e
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readprotocol"
 	"strings"
 
 	"github.com/google/uuid"
@@ -22,6 +23,13 @@ func (p *Planner) Redo(ctx context.Context, s *asynccontrol.Store, id uuid.UUID,
 		return asynccontrol.Task{}, errors.New("provide a specific redo reason (8..1024 bytes)")
 	}
 	return s.RedoPlanned(ctx, id, reason, func(old asynccontrol.Task, spec asynccontrol.Spec) (asynccontrol.Spec, error) {
+		if old.Kind == "cache.ai.version.publish" {
+			var b readprotocol.Bundle
+			if json.Unmarshal(old.Input, &b) != nil || b.Validate() != nil || b.Source != "ai" {
+				return spec, asynccontrol.ErrInvalid
+			}
+			return spec, nil
+		}
 		if old.EffectTarget == asynccontrol.EffectAI {
 			return p.redoAI(ctx, old)
 		}
@@ -30,6 +38,13 @@ func (p *Planner) Redo(ctx context.Context, s *asynccontrol.Store, id uuid.UUID,
 }
 
 func (p *Planner) validateRedo(ctx context.Context, old asynccontrol.Task) error {
+	if old.Kind == "cache.version.publish" {
+		var b readprotocol.Bundle
+		if json.Unmarshal(old.Input, &b) != nil || b.Validate() != nil || b.Source != "core" {
+			return asynccontrol.ErrInvalid
+		}
+		return nil
+	}
 	var in asyncprotocol.Input
 	if json.Unmarshal(old.Input, &in) != nil {
 		return asynccontrol.ErrInvalid

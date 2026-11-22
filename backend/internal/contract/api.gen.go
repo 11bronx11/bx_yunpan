@@ -213,30 +213,6 @@ func (e AIScopeMode) Valid() bool {
 	}
 }
 
-// Defines values for AskableFilePageItemsAiStatus.
-const (
-	AskableFilePageItemsAiStatusFailed     AskableFilePageItemsAiStatus = "failed"
-	AskableFilePageItemsAiStatusIndexed    AskableFilePageItemsAiStatus = "indexed"
-	AskableFilePageItemsAiStatusMissing    AskableFilePageItemsAiStatus = "missing"
-	AskableFilePageItemsAiStatusProcessing AskableFilePageItemsAiStatus = "processing"
-)
-
-// Valid indicates whether the value is a known member of the AskableFilePageItemsAiStatus enum.
-func (e AskableFilePageItemsAiStatus) Valid() bool {
-	switch e {
-	case AskableFilePageItemsAiStatusFailed:
-		return true
-	case AskableFilePageItemsAiStatusIndexed:
-		return true
-	case AskableFilePageItemsAiStatusMissing:
-		return true
-	case AskableFilePageItemsAiStatusProcessing:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for AskableFilePageItemsType.
 const (
 	AskableFilePageItemsTypeFile AskableFilePageItemsType = "file"
@@ -279,30 +255,6 @@ func (e ErrorEnvelopeInvalidFilesReason) Valid() bool {
 	case ErrorEnvelopeInvalidFilesReasonTextUnavailable:
 		return true
 	case ErrorEnvelopeInvalidFilesReasonUnavailable:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for FileEntryAiStatus.
-const (
-	FileEntryAiStatusFailed     FileEntryAiStatus = "failed"
-	FileEntryAiStatusIndexed    FileEntryAiStatus = "indexed"
-	FileEntryAiStatusMissing    FileEntryAiStatus = "missing"
-	FileEntryAiStatusProcessing FileEntryAiStatus = "processing"
-)
-
-// Valid indicates whether the value is a known member of the FileEntryAiStatus enum.
-func (e FileEntryAiStatus) Valid() bool {
-	switch e {
-	case FileEntryAiStatusFailed:
-		return true
-	case FileEntryAiStatusIndexed:
-		return true
-	case FileEntryAiStatusMissing:
-		return true
-	case FileEntryAiStatusProcessing:
 		return true
 	default:
 		return false
@@ -360,30 +312,45 @@ func (e HealthStatus) Valid() bool {
 	}
 }
 
-// Defines values for InstantUploadResponseMode.
+// Defines values for MediaDescriptorState.
 const (
-	Instant InstantUploadResponseMode = "instant"
+	MediaDescriptorStateChanged     MediaDescriptorState = "changed"
+	MediaDescriptorStateNotFound    MediaDescriptorState = "not_found"
+	MediaDescriptorStateNotReady    MediaDescriptorState = "not_ready"
+	MediaDescriptorStateUnavailable MediaDescriptorState = "unavailable"
+	MediaDescriptorStateUnchanged   MediaDescriptorState = "unchanged"
+	MediaDescriptorStateUnsupported MediaDescriptorState = "unsupported"
 )
 
-// Valid indicates whether the value is a known member of the InstantUploadResponseMode enum.
-func (e InstantUploadResponseMode) Valid() bool {
+// Valid indicates whether the value is a known member of the MediaDescriptorState enum.
+func (e MediaDescriptorState) Valid() bool {
 	switch e {
-	case Instant:
+	case MediaDescriptorStateChanged:
+		return true
+	case MediaDescriptorStateNotFound:
+		return true
+	case MediaDescriptorStateNotReady:
+		return true
+	case MediaDescriptorStateUnavailable:
+		return true
+	case MediaDescriptorStateUnchanged:
+		return true
+	case MediaDescriptorStateUnsupported:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for MultipartUploadResponseMode.
+// Defines values for MediaDescriptorRequestVariant.
 const (
-	Multipart MultipartUploadResponseMode = "multipart"
+	ThumbnailV1 MediaDescriptorRequestVariant = "thumbnail-v1"
 )
 
-// Valid indicates whether the value is a known member of the MultipartUploadResponseMode enum.
-func (e MultipartUploadResponseMode) Valid() bool {
+// Valid indicates whether the value is a known member of the MediaDescriptorRequestVariant enum.
+func (e MediaDescriptorRequestVariant) Valid() bool {
 	switch e {
-	case Multipart:
+	case ThumbnailV1:
 		return true
 	default:
 		return false
@@ -411,6 +378,54 @@ func (e PreviewKind) Valid() bool {
 	case PreviewKindText:
 		return true
 	case PreviewKindUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReadScopeState.
+const (
+	Deleted  ReadScopeState = "deleted"
+	Readable ReadScopeState = "readable"
+)
+
+// Valid indicates whether the value is a known member of the ReadScopeState enum.
+func (e ReadScopeState) Valid() bool {
+	switch e {
+	case Deleted:
+		return true
+	case Readable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReadScopeType.
+const (
+	ReadScopeTypeAi        ReadScopeType = "ai"
+	ReadScopeTypeDirectory ReadScopeType = "directory"
+	ReadScopeTypeFile      ReadScopeType = "file"
+	ReadScopeTypeMedia     ReadScopeType = "media"
+	ReadScopeTypeShares    ReadScopeType = "shares"
+	ReadScopeTypeTree      ReadScopeType = "tree"
+)
+
+// Valid indicates whether the value is a known member of the ReadScopeType enum.
+func (e ReadScopeType) Valid() bool {
+	switch e {
+	case ReadScopeTypeAi:
+		return true
+	case ReadScopeTypeDirectory:
+		return true
+	case ReadScopeTypeFile:
+		return true
+	case ReadScopeTypeMedia:
+		return true
+	case ReadScopeTypeShares:
+		return true
+	case ReadScopeTypeTree:
 		return true
 	default:
 		return false
@@ -582,6 +597,21 @@ func (e UserStatus) Valid() bool {
 	}
 }
 
+// Defines values for ClientCacheProtocol.
+const (
+	ClientCacheProtocolN1 ClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the ClientCacheProtocol enum.
+func (e ClientCacheProtocol) Valid() bool {
+	switch e {
+	case ClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Sort.
 const (
 	SortNameAsc  Sort = "name_asc"
@@ -633,6 +663,36 @@ func (e ListAskableFilesParamsEligibility) Valid() bool {
 	}
 }
 
+// Defines values for GetFileParamsXClientCacheProtocol.
+const (
+	GetFileParamsXClientCacheProtocolN1 GetFileParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the GetFileParamsXClientCacheProtocol enum.
+func (e GetFileParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case GetFileParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetFileAIParamsXClientCacheProtocol.
+const (
+	GetFileAIParamsXClientCacheProtocolN1 GetFileAIParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the GetFileAIParamsXClientCacheProtocol enum.
+func (e GetFileAIParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case GetFileAIParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReprocessFileAIJSONBodyTargets.
 const (
 	ReprocessFileAIJSONBodyTargetsAll              ReprocessFileAIJSONBodyTargets = "all"
@@ -666,6 +726,36 @@ func (e ReprocessFileAIJSONBodyTargets) Valid() bool {
 	}
 }
 
+// Defines values for GetRootFolderParamsXClientCacheProtocol.
+const (
+	GetRootFolderParamsXClientCacheProtocolN1 GetRootFolderParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the GetRootFolderParamsXClientCacheProtocol enum.
+func (e GetRootFolderParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case GetRootFolderParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetFolderBreadcrumbParamsXClientCacheProtocol.
+const (
+	GetFolderBreadcrumbParamsXClientCacheProtocolN1 GetFolderBreadcrumbParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the GetFolderBreadcrumbParamsXClientCacheProtocol enum.
+func (e GetFolderBreadcrumbParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case GetFolderBreadcrumbParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListFolderChildrenParamsSort.
 const (
 	ListFolderChildrenParamsSortNameAsc  ListFolderChildrenParamsSort = "name_asc"
@@ -684,15 +774,30 @@ func (e ListFolderChildrenParamsSort) Valid() bool {
 	}
 }
 
+// Defines values for ListFolderChildrenParamsXClientCacheProtocol.
+const (
+	ListFolderChildrenParamsXClientCacheProtocolN1 ListFolderChildrenParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the ListFolderChildrenParamsXClientCacheProtocol enum.
+func (e ListFolderChildrenParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case ListFolderChildrenParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DownloadPublicShareParamsPreview.
 const (
-	N1 DownloadPublicShareParamsPreview = "1"
+	DownloadPublicShareParamsPreviewN1 DownloadPublicShareParamsPreview = "1"
 )
 
 // Valid indicates whether the value is a known member of the DownloadPublicShareParamsPreview enum.
 func (e DownloadPublicShareParamsPreview) Valid() bool {
 	switch e {
-	case N1:
+	case DownloadPublicShareParamsPreviewN1:
 		return true
 	default:
 		return false
@@ -717,6 +822,36 @@ func (e ListSharesParamsStatus) Valid() bool {
 	case ListSharesParamsStatusRevoked:
 		return true
 	case ListSharesParamsStatusSourceDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListSharesParamsXClientCacheProtocol.
+const (
+	ListSharesParamsXClientCacheProtocolN1 ListSharesParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the ListSharesParamsXClientCacheProtocol enum.
+func (e ListSharesParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case ListSharesParamsXClientCacheProtocolN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetShareParamsXClientCacheProtocol.
+const (
+	GetShareParamsXClientCacheProtocolN1 GetShareParamsXClientCacheProtocol = "1"
+)
+
+// Valid indicates whether the value is a known member of the GetShareParamsXClientCacheProtocol enum.
+func (e GetShareParamsXClientCacheProtocol) Valid() bool {
+	switch e {
+	case GetShareParamsXClientCacheProtocolN1:
 		return true
 	default:
 		return false
@@ -888,10 +1023,11 @@ type AskResponse struct {
 // AskableFilePage defines model for AskableFilePage.
 type AskableFilePage struct {
 	Items []struct {
-		// AiStatus Aggregated AI index status; processing includes queued builds, failed includes unsupported file types and file size limits. Unavailable status reads may omit this field.
-		AiStatus     *AskableFilePageItemsAiStatus `json:"ai_status,omitempty"`
-		Capabilities *AICapabilities               `json:"capabilities,omitempty"`
-		CreatedAt    Timestamp                     `json:"created_at"`
+		Capabilities *AICapabilities `json:"capabilities,omitempty"`
+
+		// ContentGeneration Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+		ContentGeneration *ReadRevision `json:"content_generation,omitempty"`
+		CreatedAt         Timestamp     `json:"created_at"`
 
 		// FolderId Example: 0198a1f0-7b2a-7000-8000-000000000001
 		FolderId UUID `json:"folder_id"`
@@ -901,23 +1037,22 @@ type AskableFilePage struct {
 		MimeType string `json:"mime_type"`
 		Name     string `json:"name"`
 
+		// NodeVersion Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+		NodeVersion *ReadRevision `json:"node_version,omitempty"`
+
 		// ObjectId Example: 0198a1f0-7b2a-7000-8000-000000000001
 		ObjectId UUID `json:"object_id"`
 
 		// OwnerId Example: 0198a1f0-7b2a-7000-8000-000000000001
-		OwnerId      UUID                     `json:"owner_id"`
-		SizeBytes    int64                    `json:"size_bytes"`
-		ThumbnailUrl *string                  `json:"thumbnail_url,omitempty"`
-		Type         AskableFilePageItemsType `json:"type"`
-		UpdatedAt    Timestamp                `json:"updated_at"`
-		Version      int64                    `json:"version"`
+		OwnerId   UUID                     `json:"owner_id"`
+		SizeBytes int64                    `json:"size_bytes"`
+		Type      AskableFilePageItemsType `json:"type"`
+		UpdatedAt Timestamp                `json:"updated_at"`
+		Version   string                   `json:"version"`
 	} `json:"items"`
 	Page           PageInfo `json:"page"`
 	ScanIncomplete bool     `json:"scan_incomplete"`
 }
-
-// AskableFilePageItemsAiStatus Aggregated AI index status; processing includes queued builds, failed includes unsupported file types and file size limits. Unavailable status reads may omit this field.
-type AskableFilePageItemsAiStatus string
 
 // AskableFilePageItemsType defines model for AskableFilePage.Items.Type.
 type AskableFilePageItemsType string
@@ -1027,12 +1162,6 @@ type CreateShareRequest struct {
 	FileId UUID `json:"file_id"`
 }
 
-// CreateShareResponse defines model for CreateShareResponse.
-type CreateShareResponse struct {
-	Share    Share   `json:"share"`
-	ShareKey *string `json:"share_key,omitempty"`
-}
-
 // CreateUploadRequest defines model for CreateUploadRequest.
 type CreateUploadRequest struct {
 	Filename string `json:"filename"`
@@ -1044,11 +1173,6 @@ type CreateUploadRequest struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
-// CreateUploadResponse defines model for CreateUploadResponse.
-type CreateUploadResponse struct {
-	union json.RawMessage
-}
-
 // DriveItem defines model for DriveItem.
 type DriveItem struct {
 	union json.RawMessage
@@ -1056,8 +1180,9 @@ type DriveItem struct {
 
 // DriveItemPage defines model for DriveItemPage.
 type DriveItemPage struct {
-	Items []DriveItem `json:"items"`
-	Page  PageInfo    `json:"page"`
+	Items    []DriveItem   `json:"items"`
+	Page     PageInfo      `json:"page"`
+	Snapshot *ReadSnapshot `json:"snapshot,omitempty"`
 }
 
 // ErrorEnvelope defines model for ErrorEnvelope.
@@ -1083,9 +1208,9 @@ type ErrorEnvelopeInvalidFilesReason string
 
 // FileEntry defines model for FileEntry.
 type FileEntry struct {
-	// AiStatus Aggregated AI index status; processing includes queued builds, failed includes unsupported file types and file size limits. Unavailable status reads may omit this field.
-	AiStatus  *FileEntryAiStatus `json:"ai_status,omitempty"`
-	CreatedAt Timestamp          `json:"created_at"`
+	// ContentGeneration Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	ContentGeneration *ReadRevision `json:"content_generation,omitempty"`
+	CreatedAt         Timestamp     `json:"created_at"`
 
 	// FolderId Example: 0198a1f0-7b2a-7000-8000-000000000001
 	FolderId UUID `json:"folder_id"`
@@ -1095,20 +1220,19 @@ type FileEntry struct {
 	MimeType string `json:"mime_type"`
 	Name     string `json:"name"`
 
+	// NodeVersion Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	NodeVersion *ReadRevision `json:"node_version,omitempty"`
+
 	// ObjectId Example: 0198a1f0-7b2a-7000-8000-000000000001
 	ObjectId UUID `json:"object_id"`
 
 	// OwnerId Example: 0198a1f0-7b2a-7000-8000-000000000001
-	OwnerId      UUID          `json:"owner_id"`
-	SizeBytes    int64         `json:"size_bytes"`
-	ThumbnailUrl *string       `json:"thumbnail_url,omitempty"`
-	Type         FileEntryType `json:"type"`
-	UpdatedAt    Timestamp     `json:"updated_at"`
-	Version      int64         `json:"version"`
+	OwnerId   UUID          `json:"owner_id"`
+	SizeBytes int64         `json:"size_bytes"`
+	Type      FileEntryType `json:"type"`
+	UpdatedAt Timestamp     `json:"updated_at"`
+	Version   string        `json:"version"`
 }
-
-// FileEntryAiStatus Aggregated AI index status; processing includes queued builds, failed includes unsupported file types and file size limits. Unavailable status reads may omit this field.
-type FileEntryAiStatus string
 
 // FileEntryType defines model for FileEntry.Type.
 type FileEntryType string
@@ -1121,12 +1245,15 @@ type Folder struct {
 	Id   UUID   `json:"id"`
 	Name string `json:"name"`
 
+	// NodeVersion Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	NodeVersion *ReadRevision `json:"node_version,omitempty"`
+
 	// OwnerId Example: 0198a1f0-7b2a-7000-8000-000000000001
 	OwnerId   UUID          `json:"owner_id"`
 	ParentId  *NullableUUID `json:"parent_id,omitempty"`
 	Type      FolderType    `json:"type"`
 	UpdatedAt Timestamp     `json:"updated_at"`
-	Version   int64         `json:"version"`
+	Version   string        `json:"version"`
 }
 
 // FolderType defines model for Folder.Type.
@@ -1147,28 +1274,49 @@ type ImportShareRequest struct {
 	TargetFolderId UUID `json:"target_folder_id"`
 }
 
-// ImportShareResponse defines model for ImportShareResponse.
-type ImportShareResponse struct {
-	ImportedFile FileEntry `json:"imported_file"`
-
-	// ShareId Example: 0198a1f0-7b2a-7000-8000-000000000001
-	ShareId UUID `json:"share_id"`
-}
-
-// InstantUploadResponse defines model for InstantUploadResponse.
-type InstantUploadResponse struct {
-	File FileEntry                 `json:"file"`
-	Mode InstantUploadResponseMode `json:"mode"`
-}
-
-// InstantUploadResponseMode defines model for InstantUploadResponse.Mode.
-type InstantUploadResponseMode string
-
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 }
+
+// MediaDescriptor defines model for MediaDescriptor.
+type MediaDescriptor struct {
+	// ContentGeneration Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	ContentGeneration *ReadRevision `json:"content_generation,omitempty"`
+
+	// EntryId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	EntryId   UUID       `json:"entry_id"`
+	ExpiresAt *Timestamp `json:"expires_at,omitempty"`
+	Identity  *string    `json:"identity,omitempty"`
+
+	// ObjectId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	ObjectId   *UUID                `json:"object_id,omitempty"`
+	State      MediaDescriptorState `json:"state"`
+	Url        *string              `json:"url,omitempty"`
+	ValidUntil *Timestamp           `json:"valid_until,omitempty"`
+
+	// VariantRevision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	VariantRevision *ReadRevision `json:"variant_revision,omitempty"`
+}
+
+// MediaDescriptorState defines model for MediaDescriptor.State.
+type MediaDescriptorState string
+
+// MediaDescriptorRequest defines model for MediaDescriptorRequest.
+type MediaDescriptorRequest struct {
+	AcquireUrlIfNeeded *bool   `json:"acquire_url_if_needed,omitempty"`
+	CachedIdentity     *string `json:"cached_identity,omitempty"`
+
+	// EntryId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	EntryId     UUID                          `json:"entry_id"`
+	HasBytes    *bool                         `json:"has_bytes,omitempty"`
+	HasValidUrl *bool                         `json:"has_valid_url,omitempty"`
+	Variant     MediaDescriptorRequestVariant `json:"variant"`
+}
+
+// MediaDescriptorRequestVariant defines model for MediaDescriptorRequest.Variant.
+type MediaDescriptorRequestVariant string
 
 // MoveRequest defines model for MoveRequest.
 type MoveRequest struct {
@@ -1176,14 +1324,18 @@ type MoveRequest struct {
 	TargetFolderId UUID `json:"target_folder_id"`
 }
 
-// MultipartUploadResponse defines model for MultipartUploadResponse.
-type MultipartUploadResponse struct {
-	Mode   MultipartUploadResponseMode `json:"mode"`
-	Upload UploadSession               `json:"upload"`
-}
+// MutationResult defines model for MutationResult.
+type MutationResult struct {
+	AffectedScopes []ReadScope `json:"affected_scopes"`
 
-// MultipartUploadResponseMode defines model for MultipartUploadResponse.Mode.
-type MultipartUploadResponseMode string
+	// Epoch Example: 0198a1f0-7b2a-7000-8000-000000000001
+	Epoch UUID `json:"epoch"`
+
+	// OperationId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	OperationId      UUID                   `json:"operation_id"`
+	ReceiptExpiresAt Timestamp              `json:"receipt_expires_at"`
+	Result           map[string]interface{} `json:"result"`
+}
 
 // NullableTimestamp defines model for NullableTimestamp.
 type NullableTimestamp = time.Time
@@ -1261,6 +1413,46 @@ type Quota struct {
 	UsedLogicalBytes int64 `json:"used_logical_bytes"`
 }
 
+// ReadRevision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+type ReadRevision = string
+
+// ReadScope defines model for ReadScope.
+type ReadScope struct {
+	// OwnerId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	OwnerId UUID `json:"owner_id"`
+
+	// ResourceId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	ResourceId UUID `json:"resource_id"`
+
+	// Revision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	Revision ReadRevision   `json:"revision"`
+	State    ReadScopeState `json:"state"`
+	Type     ReadScopeType  `json:"type"`
+}
+
+// ReadScopeState defines model for ReadScope.State.
+type ReadScopeState string
+
+// ReadScopeType defines model for ReadScope.Type.
+type ReadScopeType string
+
+// ReadSnapshot defines model for ReadSnapshot.
+type ReadSnapshot struct {
+	// ChildrenRevision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	ChildrenRevision *ReadRevision `json:"children_revision,omitempty"`
+
+	// Epoch Example: 0198a1f0-7b2a-7000-8000-000000000001
+	Epoch *UUID `json:"epoch,omitempty"`
+
+	// FolderId Example: 0198a1f0-7b2a-7000-8000-000000000001
+	FolderId       *UUID      `json:"folder_id,omitempty"`
+	NextBoundaryAt *time.Time `json:"next_boundary_at,omitempty"`
+
+	// SharesRevision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+	SharesRevision   *ReadRevision `json:"shares_revision,omitempty"`
+	TemporalRevision *string       `json:"temporal_revision,omitempty"`
+}
+
 // RegisterRequest defines model for RegisterRequest.
 type RegisterRequest struct {
 	Email    *openapi_types.Email `json:"email,omitempty"`
@@ -1335,7 +1527,7 @@ type Share struct {
 	RevokedAt       *NullableTimestamp `json:"revoked_at,omitempty"`
 	SourceDeletedAt *NullableTimestamp `json:"source_deleted_at,omitempty"`
 	Status          *ShareStatus       `json:"status,omitempty"`
-	Version         int64              `json:"version"`
+	Version         string             `json:"version"`
 }
 
 // ShareStatus defines model for Share.Status.
@@ -1382,18 +1574,22 @@ type UUID = openapi_types.UUID
 // UpdateShareRequest defines model for UpdateShareRequest.
 type UpdateShareRequest struct {
 	ExpiresAt *NullableTimestamp `json:"expires_at"`
-	Version   int64              `json:"version"`
+	Version   string             `json:"version"`
 }
 
 // UploadSession defines model for UploadSession.
 type UploadSession struct {
-	CompletedEntryId  *NullableUUID         `json:"completed_entry_id,omitempty"`
-	CompletedObjectId *NullableUUID         `json:"completed_object_id,omitempty"`
-	ConfirmedParts    []ConfirmedUploadPart `json:"confirmed_parts"`
-	CreatedAt         Timestamp             `json:"created_at"`
-	ErrorCode         *string               `json:"error_code,omitempty"`
-	ExpiresAt         Timestamp             `json:"expires_at"`
-	Filename          string                `json:"filename"`
+	CompletedCacheEpoch *NullableUUID `json:"completed_cache_epoch,omitempty"`
+
+	// CompletedDirectoryRevision Exact revision persisted with final entry commit; old completed sessions may omit it
+	CompletedDirectoryRevision *string               `json:"completed_directory_revision,omitempty"`
+	CompletedEntryId           *NullableUUID         `json:"completed_entry_id,omitempty"`
+	CompletedObjectId          *NullableUUID         `json:"completed_object_id,omitempty"`
+	ConfirmedParts             []ConfirmedUploadPart `json:"confirmed_parts"`
+	CreatedAt                  Timestamp             `json:"created_at"`
+	ErrorCode                  *string               `json:"error_code,omitempty"`
+	ExpiresAt                  Timestamp             `json:"expires_at"`
+	Filename                   string                `json:"filename"`
 
 	// FolderId Example: 0198a1f0-7b2a-7000-8000-000000000001
 	FolderId UUID `json:"folder_id"`
@@ -1432,6 +1628,12 @@ type User struct {
 // UserStatus defines model for User.Status.
 type UserStatus string
 
+// CacheEpoch defines model for CacheEpoch.
+type CacheEpoch = openapi_types.UUID
+
+// ClientCacheProtocol defines model for ClientCacheProtocol.
+type ClientCacheProtocol string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -1442,13 +1644,19 @@ type FileId = UUID
 type FolderId = UUID
 
 // IdempotencyKey defines model for IdempotencyKey.
-type IdempotencyKey = openapi_types.UUID
+type IdempotencyKey = string
 
 // IfMatch defines model for IfMatch.
 type IfMatch = string
 
+// IfNoneMatch defines model for IfNoneMatch.
+type IfNoneMatch = string
+
 // Limit defines model for Limit.
 type Limit = int
+
+// MinScopeRevision Positive canonical PG bigint decimal, at most 9223372036854775807; never a JavaScript float
+type MinScopeRevision = ReadRevision
 
 // Origin defines model for Origin.
 type Origin = string
@@ -1473,6 +1681,9 @@ type Forbidden = ErrorEnvelope
 
 // NotFound defines model for NotFound.
 type NotFound = ErrorEnvelope
+
+// ReadUnavailable defines model for ReadUnavailable.
+type ReadUnavailable = ErrorEnvelope
 
 // ServiceUnavailable defines model for ServiceUnavailable.
 type ServiceUnavailable = ErrorEnvelope
@@ -1514,17 +1725,67 @@ type RefreshSessionParams struct {
 	Origin Origin `json:"Origin"`
 }
 
+// BatchFileAIStatusesJSONBody defines parameters for BatchFileAIStatuses.
+type BatchFileAIStatusesJSONBody struct {
+	FileIds []UUID `json:"file_ids"`
+}
+
+// BatchMediaDescriptorsJSONBody defines parameters for BatchMediaDescriptors.
+type BatchMediaDescriptorsJSONBody struct {
+	Items []MediaDescriptorRequest `json:"items"`
+}
+
 // DeleteFileParams defines parameters for DeleteFile.
 type DeleteFileParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
 
+// GetFileParams defines parameters for GetFile.
+type GetFileParams struct {
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *GetFileParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
+
+// GetFileParamsXClientCacheProtocol defines parameters for GetFile.
+type GetFileParamsXClientCacheProtocol string
+
 // UpdateFileParams defines parameters for UpdateFile.
 type UpdateFileParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
+
+// GetFileAIParams defines parameters for GetFileAI.
+type GetFileAIParams struct {
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *GetFileAIParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
+
+// GetFileAIParamsXClientCacheProtocol defines parameters for GetFileAI.
+type GetFileAIParamsXClientCacheProtocol string
 
 // ReprocessFileAIJSONBody defines parameters for ReprocessFileAI.
 type ReprocessFileAIJSONBody struct {
@@ -1542,35 +1803,99 @@ type ReprocessFileAIJSONBodyTargets string
 
 // MoveFileParams defines parameters for MoveFile.
 type MoveFileParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
 
+// CreateFolderParams defines parameters for CreateFolder.
+type CreateFolderParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetRootFolderParams defines parameters for GetRootFolder.
+type GetRootFolderParams struct {
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *GetRootFolderParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
+
+// GetRootFolderParamsXClientCacheProtocol defines parameters for GetRootFolder.
+type GetRootFolderParamsXClientCacheProtocol string
+
 // DeleteFolderParams defines parameters for DeleteFolder.
 type DeleteFolderParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
 
 // UpdateFolderParams defines parameters for UpdateFolder.
 type UpdateFolderParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
+
+// GetFolderBreadcrumbParams defines parameters for GetFolderBreadcrumb.
+type GetFolderBreadcrumbParams struct {
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *GetFolderBreadcrumbParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
+
+// GetFolderBreadcrumbParamsXClientCacheProtocol defines parameters for GetFolderBreadcrumb.
+type GetFolderBreadcrumbParamsXClientCacheProtocol string
 
 // ListFolderChildrenParams defines parameters for ListFolderChildren.
 type ListFolderChildrenParams struct {
 	Cursor *string                       `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit                        `form:"limit,omitempty" json:"limit,omitempty"`
 	Sort   *ListFolderChildrenParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *ListFolderChildrenParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
 }
 
 // ListFolderChildrenParamsSort defines parameters for ListFolderChildren.
 type ListFolderChildrenParamsSort string
 
+// ListFolderChildrenParamsXClientCacheProtocol defines parameters for ListFolderChildren.
+type ListFolderChildrenParamsXClientCacheProtocol string
+
 // MoveFolderParams defines parameters for MoveFolder.
 type MoveFolderParams struct {
-	// IfMatch Current numeric resource version
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
 	IfMatch IfMatch `json:"If-Match"`
 }
 
@@ -1590,10 +1915,61 @@ type ListSharesParams struct {
 	Status *ListSharesParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 	Cursor *Cursor                 `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int                    `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *ListSharesParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
 }
 
 // ListSharesParamsStatus defines parameters for ListShares.
 type ListSharesParamsStatus string
+
+// ListSharesParamsXClientCacheProtocol defines parameters for ListShares.
+type ListSharesParamsXClientCacheProtocol string
+
+// CreateShareParams defines parameters for CreateShare.
+type CreateShareParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeShareParams defines parameters for RevokeShare.
+type RevokeShareParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// IfMatch Exact decimal node version; a directory page ETag is not a write precondition
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// GetShareParams defines parameters for GetShare.
+type GetShareParams struct {
+	// XClientCacheProtocol Explicit application-managed conditional response protocol
+	XClientCacheProtocol *GetShareParamsXClientCacheProtocol `json:"X-Client-Cache-Protocol,omitempty"`
+
+	// XCacheEpoch Epoch of the cached representation and minimum; a changed epoch discards the old lower bound
+	XCacheEpoch *CacheEpoch `json:"X-Cache-Epoch,omitempty"`
+
+	// XMinScopeRevision Exact decimal lower bound for this scope and epoch; unmet bounds return 409 cache.minimum_not_met
+	XMinScopeRevision *MinScopeRevision `json:"X-Min-Scope-Revision,omitempty"`
+
+	// IfNoneMatch HTTP weak entity-tag comparison; legal multiple values accepted
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
+
+// GetShareParamsXClientCacheProtocol defines parameters for GetShare.
+type GetShareParamsXClientCacheProtocol string
+
+// UpdateShareParams defines parameters for UpdateShare.
+type UpdateShareParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
 
 // ImportShareParams defines parameters for ImportShare.
 type ImportShareParams struct {
@@ -1641,6 +2017,12 @@ type LoginJSONRequestBody = LoginRequest
 // RegisterUserJSONRequestBody defines body for RegisterUser for application/json ContentType.
 type RegisterUserJSONRequestBody = RegisterRequest
 
+// BatchFileAIStatusesJSONRequestBody defines body for BatchFileAIStatuses for application/json ContentType.
+type BatchFileAIStatusesJSONRequestBody BatchFileAIStatusesJSONBody
+
+// BatchMediaDescriptorsJSONRequestBody defines body for BatchMediaDescriptors for application/json ContentType.
+type BatchMediaDescriptorsJSONRequestBody BatchMediaDescriptorsJSONBody
+
 // UpdateFileJSONRequestBody defines body for UpdateFile for application/json ContentType.
 type UpdateFileJSONRequestBody = RenameRequest
 
@@ -1682,107 +2064,6 @@ type ConfirmUploadPartsJSONRequestBody = ConfirmPartsRequest
 
 // PresignUploadPartsJSONRequestBody defines body for PresignUploadParts for application/json ContentType.
 type PresignUploadPartsJSONRequestBody = PresignPartsRequest
-
-// AsInstantUploadResponse returns the union data inside the CreateUploadResponse as a InstantUploadResponse
-func (t CreateUploadResponse) AsInstantUploadResponse() (InstantUploadResponse, error) {
-	var body InstantUploadResponse
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromInstantUploadResponse overwrites any union data inside the CreateUploadResponse as the provided InstantUploadResponse
-func (t *CreateUploadResponse) FromInstantUploadResponse(v InstantUploadResponse) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b, err = runtime.JSONMerge(b, []byte(`{"mode":"InstantUploadResponse"}`))
-	t.union = b
-	return err
-}
-
-// MergeInstantUploadResponse performs a merge with any union data inside the CreateUploadResponse, using the provided InstantUploadResponse
-func (t *CreateUploadResponse) MergeInstantUploadResponse(v InstantUploadResponse) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b, err = runtime.JSONMerge(b, []byte(`{"mode":"InstantUploadResponse"}`))
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsMultipartUploadResponse returns the union data inside the CreateUploadResponse as a MultipartUploadResponse
-func (t CreateUploadResponse) AsMultipartUploadResponse() (MultipartUploadResponse, error) {
-	var body MultipartUploadResponse
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromMultipartUploadResponse overwrites any union data inside the CreateUploadResponse as the provided MultipartUploadResponse
-func (t *CreateUploadResponse) FromMultipartUploadResponse(v MultipartUploadResponse) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b, err = runtime.JSONMerge(b, []byte(`{"mode":"MultipartUploadResponse"}`))
-	t.union = b
-	return err
-}
-
-// MergeMultipartUploadResponse performs a merge with any union data inside the CreateUploadResponse, using the provided MultipartUploadResponse
-func (t *CreateUploadResponse) MergeMultipartUploadResponse(v MultipartUploadResponse) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b, err = runtime.JSONMerge(b, []byte(`{"mode":"MultipartUploadResponse"}`))
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-func (t CreateUploadResponse) Discriminator() (string, error) {
-	var discriminator struct {
-		Discriminator string `json:"mode"`
-	}
-	err := json.Unmarshal(t.union, &discriminator)
-	return discriminator.Discriminator, err
-}
-
-func (t CreateUploadResponse) ValueByDiscriminator() (interface{}, error) {
-	discriminator, err := t.Discriminator()
-	if err != nil {
-		return nil, err
-	}
-	switch discriminator {
-	case "InstantUploadResponse":
-		return t.AsInstantUploadResponse()
-	case "MultipartUploadResponse":
-		return t.AsMultipartUploadResponse()
-	default:
-		return nil, errors.New("unknown discriminator value: " + discriminator)
-	}
-}
-
-func (t CreateUploadResponse) MarshalJSON() ([]byte, error) {
-	b, err := t.union.MarshalJSON()
-	return b, err
-}
-
-func (t *CreateUploadResponse) UnmarshalJSON(b []byte) error {
-	err := t.union.UnmarshalJSON(b)
-	return err
-}
 
 // AsFolder returns the union data inside the DriveItem as a Folder
 func (t DriveItem) AsFolder() (Folder, error) {

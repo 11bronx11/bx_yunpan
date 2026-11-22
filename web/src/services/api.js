@@ -156,6 +156,7 @@ const waitForRefresh = signal => {
 
 export const api = async (path, options = {}, retry = true) => {
   const revision = sessionRevision;
+  const { responseMode, ...fetchOptions } = options;
   const headers = new Headers(options.headers || {});
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -163,7 +164,7 @@ export const api = async (path, options = {}, retry = true) => {
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   let response;
   try {
-    response = await fetch(path, { ...options, headers, credentials: 'include' });
+    response = await fetch(path, { ...fetchOptions, headers, credentials: 'include' });
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     throw clientError('client.network');
@@ -175,7 +176,15 @@ export const api = async (path, options = {}, retry = true) => {
     if (options.signal?.aborted) throw new DOMException('Request canceled', 'AbortError');
     return api(path, options, false);
   }
+  if (revision !== sessionRevision) throw sessionChanged();
+  if (responseMode === 'conditional') {
+    if (response.status === 304) return { status: 304, body: null, headers: response.headers };
+    const body = await parseResponse(response);
+    if (revision !== sessionRevision) throw sessionChanged();
+    return { status: response.status, body, headers: response.headers };
+  }
   return parseResponse(response);
 };
 
+export const conditionalApi = (path, options = {}) => api(path, { ...options, cache: 'no-store', responseMode: 'conditional' });
 export const restoreSession = refreshAccess;

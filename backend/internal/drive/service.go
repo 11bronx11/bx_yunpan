@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,6 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/eventcontract"
 	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/ownerepoch"
-	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dblock"
 )
 
@@ -30,22 +30,10 @@ var (
 	ErrNotEmpty     = errors.New("folder is not empty")
 )
 
-type Service struct {
-	db    *gorm.DB
-	cache *platformcache.JSONStore
-}
+type Service struct{ db *gorm.DB }
 
 func NewService(db *gorm.DB) *Service {
 	return &Service{db: db}
-}
-
-func NewServiceWithCache(db *gorm.DB, store *platformcache.JSONStore) *Service {
-	return &Service{db: db, cache: store}
-}
-
-type childrenCache struct {
-	Folders []Folder
-	Files   []FileView
 }
 
 var (
@@ -64,7 +52,8 @@ type childCursor struct {
 	Version string    `json:"v"`
 	Scope   string    `json:"s"`
 	Content int64     `json:"e"`
-	ACL     int64     `json:"a"`
+	Epoch   uuid.UUID `json:"epoch"`
+	Limit   int       `json:"limit"`
 	Kind    int       `json:"k"`
 	Name    string    `json:"n"`
 	ID      uuid.UUID `json:"i"`
@@ -82,7 +71,7 @@ type childItem struct {
 const (
 	childFolder = iota
 	childFile
-	childCursorVersion = "1"
+	childCursorVersion = "2"
 )
 
 func (s *Service) ProvisionUser(tx *gorm.DB, userID uuid.UUID) error {
@@ -96,7 +85,13 @@ func (s *Service) ProvisionUser(tx *gorm.DB, userID uuid.UUID) error {
 	if err := tx.Create(&root).Error; err != nil {
 		return err
 	}
-	return ownerepoch.Ensure(tx, userID)
+	if err := ownerepoch.Ensure(tx, userID); err != nil {
+		return err
+	}
+	if err := readversions.EnsureOwner(tx, userID); err != nil {
+		return err
+	}
+	return readversions.EnsureFolder(tx, userID, root.ID)
 }
 
 func (s *Service) Root(ownerID uuid.UUID) (Folder, error) {
@@ -111,149 +106,78 @@ func (s *Service) Folder(ownerID, folderID uuid.UUID) (Folder, error) {
 	return s.folder(ownerID, folderID)
 }
 
+// Children returns an authoritative unpaged read for internal callers. HTTP
+// lists use ReadCache snapshots; the server stores no directory list bodies.
 func (s *Service) Children(ownerID, folderID uuid.UUID) ([]Folder, []FileView, error) {
 	if _, err := s.folder(ownerID, folderID); err != nil {
 		return nil, nil, err
 	}
-	if s.cache != nil {
-		key := s.readCacheKey(ownerID, folderID, "children")
-		var cached childrenCache
-		err := s.cache.Load(context.Background(), key, &cached, func() (any, error) {
-			folders, files, err := s.loadChildren(ownerID, folderID)
-			return childrenCache{Folders: folders, Files: files}, err
-		})
-		if err == nil {
-			if err := s.refreshAIStatuses(context.Background(), cached.Files); err != nil {
-				return nil, nil, err
-			}
-			return cached.Folders, cached.Files, nil
-		}
-		if sourceErr, ok := platformcache.SourceLoadCause(err); ok {
-			return nil, nil, sourceErr
-		}
-	}
 	return s.loadChildren(ownerID, folderID)
 }
 
-// ChildrenPage uses a bounded keyset query. The cursor is fenced by the
-// owner's committed epochs: a write invalidates an in-flight page sequence so
-// clients restart from page one instead of silently skipping or duplicating rows.
-func (s *Service) ChildrenPage(ctx context.Context, ownerID, folderID uuid.UUID, rawCursor string, limit int, sortName string) (folders []Folder, files []FileView, more bool, next string, err error) {
-	folders, files, more, next, err = s.childrenPage(ctx, ownerID, folderID, rawCursor, limit, sortName)
-	if rawCursor != "" || !errors.Is(err, ErrCursorStale) {
-		return
-	}
-	// A first page has no previous cursor to invalidate. Under concurrent
-	// writes, read its rows and epoch in one bounded database snapshot.
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		reader := NewService(tx)
-		var readErr error
-		folders, files, more, next, readErr = reader.childrenPage(ctx, ownerID, folderID, "", limit, sortName)
-		return readErr
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	return
-}
-
-func (s *Service) childrenPage(ctx context.Context, ownerID, folderID uuid.UUID, rawCursor string, limit int, sortName string) ([]Folder, []FileView, bool, string, error) {
+// ChildrenPage is the internal bounded snapshot API. Public HTTP cursors are
+// additionally signed by readcache.HTTP using the deployment's secret.
+func (s *Service) ChildrenPage(ctx context.Context, ownerID, folderID uuid.UUID, raw string, limit int, sortName string) (folders []Folder, files []FileView, more bool, next string, err error) {
 	if limit == 0 {
 		limit = 50
-	}
-	if limit < 1 || limit > 100 {
-		return nil, nil, false, "", ErrInvalidInput
 	}
 	if sortName == "" {
 		sortName = "name_asc"
 	}
-	if sortName != "name_asc" && sortName != "name_desc" {
+	if limit < 1 || limit > 100 || (sortName != "name_asc" && sortName != "name_desc") {
 		return nil, nil, false, "", ErrInvalidInput
 	}
-	var folder Folder
-	if err := s.db.WithContext(ctx).Where("id = ? AND owner_id = ? AND deleted_at IS NULL", folderID, ownerID).Take(&folder).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = ErrNotFound
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		domain, e := readversions.CurrentDomain(tx)
+		if e != nil {
+			return e
 		}
-		return nil, nil, false, "", err
-	}
-	epoch, err := s.currentEpoch(ctx, ownerID)
-	if err != nil {
-		return nil, nil, false, "", err
-	}
-	scope := cursorScope(ownerID, folderID)
-	var cursor *childCursor
-	if rawCursor != "" {
-		parsed, parseErr := decodeChildCursor(rawCursor)
-		if parseErr != nil || parsed.Scope != scope || parsed.Sort != sortName {
-			return nil, nil, false, "", ErrInvalidCursor
+		proof, e := readversions.Observe(tx, readversions.Directory(ownerID, folderID), time.Minute)
+		if errors.Is(e, gorm.ErrRecordNotFound) || proof.State == "deleted" {
+			return ErrNotFound
 		}
-		if parsed.Content != epoch.ContentEpoch || parsed.ACL != epoch.ACLEpoch {
-			return nil, nil, false, "", ErrCursorStale
+		if e != nil {
+			return e
 		}
-		cursor = &parsed
-	}
-
-	load := func() (childPage, error) {
-		items, queryErr := s.loadChildrenPage(ctx, ownerID, folderID, cursor, limit, sortName)
-		if queryErr != nil {
-			return childPage{}, queryErr
+		revision, e := strconv.ParseInt(proof.Revision, 10, 64)
+		if e != nil {
+			return e
 		}
-		current, epochErr := s.currentEpoch(ctx, ownerID)
-		if epochErr != nil {
-			return childPage{}, epochErr
+		scope := cursorScope(ownerID, folderID)
+		var cursor *childCursor
+		if raw != "" {
+			parsed, e := decodeChildCursor(raw)
+			if e != nil || parsed.Scope != scope || parsed.Sort != sortName || parsed.Limit != limit {
+				return ErrInvalidCursor
+			}
+			if parsed.Content != revision || parsed.Epoch != domain.Epoch {
+				return ErrCursorStale
+			}
+			cursor = &parsed
 		}
-		if current.ContentEpoch != epoch.ContentEpoch || current.ACLEpoch != epoch.ACLEpoch {
-			return childPage{}, ErrCursorStale
+		reader := NewService(tx)
+		items, e := reader.loadChildrenPage(ctx, ownerID, folderID, cursor, limit, sortName)
+		if e != nil {
+			return e
 		}
-		page := childPage{}
-		if len(items) > limit {
-			page.HasMore = true
+		more = len(items) > limit
+		if more {
 			items = items[:limit]
 		}
-		if page.HasMore && len(items) > 0 {
+		if more {
 			last := items[len(items)-1]
-			page.Cursor, _ = encodeChildCursor(childCursor{Version: childCursorVersion, Scope: scope, Content: epoch.ContentEpoch, ACL: epoch.ACLEpoch, Kind: last.kind, Name: last.name, ID: last.id, Sort: sortName})
+			next, _ = encodeChildCursor(childCursor{Version: childCursorVersion, Scope: scope, Content: revision, Epoch: domain.Epoch, Limit: limit, Kind: last.kind, Name: last.name, ID: last.id, Sort: sortName})
 		}
 		for _, item := range items {
 			if item.folder != nil {
-				page.Folders = append(page.Folders, *item.folder)
-			} else if item.file != nil {
-				page.Files = append(page.Files, *item.file)
+				folders = append(folders, *item.folder)
+			} else {
+				files = append(files, *item.file)
 			}
 		}
-		return page, nil
-	}
-
-	// Only the first page is cacheable. Cursor pages are already bounded and
-	// their token is tied to a specific snapshot, so caching them would add
-	// little benefit and complicate invalidation.
-	if cursor == nil && s.cache != nil {
-		key := "drive:v3:children-page:" + ownerID.String() + ":" + folderID.String() + ":" +
-			strconv.FormatInt(epoch.ContentEpoch, 10) + ":" + strconv.FormatInt(epoch.ACLEpoch, 10) + ":" + strconv.Itoa(limit) + ":" + sortName
-		var cached childPage
-		if cacheErr := s.cache.Load(ctx, key, &cached, func() (any, error) { return load() }); cacheErr == nil {
-			if err := s.refreshAIStatuses(ctx, cached.Files); err != nil {
-				return nil, nil, false, "", err
-			}
-			current, epochErr := s.currentEpoch(ctx, ownerID)
-			if epochErr != nil {
-				return nil, nil, false, "", epochErr
-			}
-			if current.ContentEpoch != epoch.ContentEpoch || current.ACLEpoch != epoch.ACLEpoch {
-				return nil, nil, false, "", ErrCursorStale
-			}
-			return cached.Folders, cached.Files, cached.HasMore, cached.Cursor, nil
-		} else if sourceErr, ok := platformcache.SourceLoadCause(cacheErr); ok {
-			return nil, nil, false, "", sourceErr
-		}
-	}
-	page, err := load()
-	if err != nil {
-		return nil, nil, false, "", err
-	}
-	return page.Folders, page.Files, page.HasMore, page.Cursor, nil
-}
-
-func (s *Service) currentEpoch(ctx context.Context, ownerID uuid.UUID) (ownerepoch.Epoch, error) {
-	return ownerepoch.Current(s.db.WithContext(ctx), ownerID)
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return
 }
 
 func cursorScope(ownerID, folderID uuid.UUID) string {
@@ -293,7 +217,7 @@ func (s *Service) loadChildrenPage(ctx context.Context, ownerID, folderID uuid.U
 	folderQuery := s.db.WithContext(ctx).Where("owner_id = ? AND parent_id = ? AND deleted_at IS NULL", ownerID, folderID)
 	var files []FileView
 	fileQuery := s.db.WithContext(ctx).Table("file_entries e").
-		Select("e.*, o.size_bytes, o.mime_type, o.sha256").
+		Select("e.*, o.size_bytes, o.mime_type, o.sha256, o.content_generation").
 		Joins("JOIN file_objects o ON o.id = e.object_id AND o.status = 'ready'").
 		Where("e.owner_id = ? AND e.folder_id = ? AND e.deleted_at IS NULL", ownerID, folderID)
 	desc := sortName == "name_desc"
@@ -345,45 +269,12 @@ func (s *Service) loadChildren(ownerID, folderID uuid.UUID) ([]Folder, []FileVie
 	}
 	var files []FileView
 	err = s.db.Raw(`
-	        SELECT e.*, o.size_bytes, o.mime_type, o.sha256
+	        SELECT e.*, o.size_bytes, o.mime_type, o.sha256, o.content_generation
 	        FROM file_entries e
 	        JOIN file_objects o ON o.id = e.object_id AND o.status = 'ready'
 	        WHERE e.owner_id = ? AND e.folder_id = ? AND e.deleted_at IS NULL
 	        ORDER BY e.name_normalized ASC`, ownerID, folderID).Scan(&files).Error
 	return folders, files, err
-}
-
-// Indexing changes independently of the directory cache. Read all displayed
-// statuses in one query after loading cached metadata, including old payloads.
-func (s *Service) refreshAIStatuses(ctx context.Context, files []FileView) error {
-	// Deprecated compatibility field. Content capabilities are fetched via AI v2.
-	for i := range files {
-		files[i].AIStatus = nil
-	}
-	return nil
-}
-
-func (s *Service) clearFolder(ownerID, folderID uuid.UUID) {
-	if s.cache != nil {
-		_ = s.cache.Delete(context.Background(), s.readCacheKey(ownerID, folderID, "children"))
-	}
-}
-
-func (s *Service) clearFile(ownerID, fileID uuid.UUID) {
-	if s.cache != nil {
-		_ = s.cache.Delete(context.Background(), s.readCacheKey(ownerID, fileID, "file"))
-	}
-}
-
-// Read the committed epoch on every lookup. A writer on another API/worker
-// invalidates both cache levels atomically with its business transaction.
-func (s *Service) readCacheKey(ownerID, itemID uuid.UUID, kind string) string {
-	epoch, err := ownerepoch.Current(s.db, ownerID)
-	if err != nil {
-		return ""
-	}
-	return "drive:v2:" + kind + ":" + ownerID.String() + ":" + itemID.String() + ":" +
-		strconv.FormatInt(epoch.ContentEpoch, 10) + ":" + strconv.FormatInt(epoch.ACLEpoch, 10)
 }
 
 func (s *Service) FileNameExists(ownerID, folderID uuid.UUID, name string) (bool, error) {
@@ -437,7 +328,7 @@ func (s *Service) CreateWithContext(ctx context.Context, ownerID, parentID uuid.
 		NameNormalized: normalized,
 		Version:        1,
 	}
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var epoch ownerepoch.Epoch
 		var parent Folder
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND owner_id = ? AND deleted_at IS NULL", parentID, ownerID).First(&parent).Error; err != nil {
@@ -454,6 +345,12 @@ func (s *Service) CreateWithContext(ctx context.Context, ownerID, parentID uuid.
 		if epochErr != nil {
 			return epochErr
 		}
+		if err := readversions.EnsureFolder(tx, ownerID, folder.ID); err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, parentID), readversions.Tree(ownerID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFolderCreatedV1, AggregateID: folder.ID, AggregateVersion: folder.Version,
 			Producer: "core-api", Payload: eventcontract.FolderCreatedV1{OwnerID: ownerID, FolderID: folder.ID, ParentID: folder.ParentID, ContentEpoch: epoch.ContentEpoch},
@@ -462,7 +359,6 @@ func (s *Service) CreateWithContext(ctx context.Context, ownerID, parentID uuid.
 	if err != nil {
 		return Folder{}, err
 	}
-	s.clearFolder(ownerID, parentID)
 	return folder, nil
 }
 
@@ -477,13 +373,17 @@ func (s *Service) RenameWithContext(ctx context.Context, ownerID, folderID uuid.
 	}
 	var updated Folder
 	var epoch ownerepoch.Epoch
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var folder Folder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND parent_id IS NOT NULL AND deleted_at IS NULL", folderID, ownerID).First(&folder).Error; err != nil {
 			return ErrNotFound
 		}
 		if folder.Version != version {
 			return ErrConflict
+		}
+		if folder.Name == name {
+			updated = folder
+			return nil
 		}
 		oldName := folder.Name
 		now := time.Now().UTC()
@@ -500,14 +400,14 @@ func (s *Service) RenameWithContext(ctx context.Context, ownerID, folderID uuid.
 		}
 		updated = folder
 		updated.Name, updated.NameNormalized, updated.Version, updated.UpdatedAt = name, normalized, version+1, now
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, *folder.ParentID), readversions.Tree(ownerID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFolderRenamedV1, AggregateID: folder.ID, AggregateVersion: version + 1,
 			Producer: "core-api", Payload: eventcontract.FolderRenamedV1{OwnerID: ownerID, FolderID: folder.ID, OldName: oldName, NewName: name, ContentEpoch: epoch.ContentEpoch},
 		})
 	})
-	if err == nil && updated.ParentID != nil {
-		s.clearFolder(ownerID, *updated.ParentID)
-	}
 	return updated, err
 }
 
@@ -522,7 +422,7 @@ func (s *Service) MoveWithContext(ctx context.Context, ownerID, folderID, target
 	var updated Folder
 	var epoch ownerepoch.Epoch
 	var oldParentID uuid.UUID
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		if err := dblock.Transaction(tx, "drive:tree:"+ownerID.String()); err != nil {
 			return err
 		}
@@ -552,6 +452,10 @@ func (s *Service) MoveWithContext(ctx context.Context, ownerID, folderID, target
 		if descendant {
 			return ErrInvalidInput
 		}
+		if *folder.ParentID == targetID {
+			updated = folder
+			return nil
+		}
 		oldParentID = *folder.ParentID
 		now := time.Now().UTC()
 		if err := tx.Model(&folder).Updates(map[string]any{"parent_id": targetID, "version": gorm.Expr("version + 1"), "updated_at": now}).Error; err != nil {
@@ -567,17 +471,14 @@ func (s *Service) MoveWithContext(ctx context.Context, ownerID, folderID, target
 		}
 		updated = folder
 		updated.ParentID, updated.Version, updated.UpdatedAt = &targetID, version+1, now
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, oldParentID), readversions.Directory(ownerID, targetID), readversions.Tree(ownerID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFolderMovedV1, AggregateID: folder.ID, AggregateVersion: version + 1,
 			Producer: "core-api", Payload: eventcontract.FolderMovedV1{OwnerID: ownerID, FolderID: folder.ID, OldParentID: &oldParentID, NewParentID: &targetID, ContentEpoch: epoch.ContentEpoch},
 		})
 	})
-	if err == nil {
-		if oldParentID != uuid.Nil {
-			s.clearFolder(ownerID, oldParentID)
-		}
-		s.clearFolder(ownerID, targetID)
-	}
 	return updated, err
 }
 
@@ -588,7 +489,7 @@ func (s *Service) Delete(ownerID, folderID uuid.UUID, version int64) error {
 func (s *Service) DeleteWithContext(ctx context.Context, ownerID, folderID uuid.UUID, version int64) error {
 	var epoch ownerepoch.Epoch
 	var parentID uuid.UUID
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var folder Folder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND deleted_at IS NULL", folderID, ownerID).First(&folder).Error; err != nil || folder.ParentID == nil {
 			return ErrNotFound
@@ -619,18 +520,32 @@ func (s *Service) DeleteWithContext(ctx context.Context, ownerID, folderID uuid.
 		if epochErr != nil {
 			return epochErr
 		}
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, parentID), readversions.Tree(ownerID)); err != nil {
+			return err
+		}
+		if err := readversions.Mark(tx, "deleted", readversions.Directory(ownerID, folderID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFolderDeletedV1, AggregateID: folder.ID, AggregateVersion: version + 1,
 			Producer: "core-api", Payload: eventcontract.FolderDeletedV1{OwnerID: ownerID, FolderID: folder.ID, TombstoneAt: now, ContentEpoch: epoch.ContentEpoch},
 		})
 	})
 	if err == nil {
-		s.clearFolder(ownerID, parentID)
 	}
 	return err
 }
 
 func (s *Service) CreateFile(tx *gorm.DB, ownerID, folderID, objectID uuid.UUID, name string) (FileEntry, error) {
+	if !readversions.Batched(tx) {
+		var entry FileEntry
+		err := readversions.Transaction(tx, func(tx *gorm.DB) error {
+			var e error
+			entry, e = s.CreateFile(tx, ownerID, folderID, objectID, name)
+			return e
+		})
+		return entry, err
+	}
 	name, normalized, err := normalizeName(name)
 	if err != nil {
 		return FileEntry{}, err
@@ -663,46 +578,23 @@ func (s *Service) CreateFile(tx *gorm.DB, ownerID, folderID, objectID uuid.UUID,
 		}
 		return FileEntry{}, err
 	}
+	if err := readversions.EnsureMedia(tx, objectID); err != nil {
+		return FileEntry{}, err
+	}
+	if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, folderID), readversions.File(ownerID, entry.ID)); err != nil {
+		return FileEntry{}, err
+	}
 	return entry, nil
 }
 
 func (s *Service) File(ownerID, fileID uuid.UUID) (FileView, error) {
-	if s.cache != nil {
-		// Cached metadata cannot authorize access to a deleted or non-ready file.
-		var visible int64
-		if err := s.db.Table("file_entries e").Joins("JOIN file_objects o ON o.id = e.object_id AND o.status = 'ready'").
-			Where("e.id = ? AND e.owner_id = ? AND e.deleted_at IS NULL", fileID, ownerID).Count(&visible).Error; err != nil {
-			return FileView{}, err
-		}
-		if visible == 0 {
-			return FileView{}, ErrNotFound
-		}
-		key := s.readCacheKey(ownerID, fileID, "file")
-		var cached FileView
-		err := s.cache.Load(context.Background(), key, &cached, func() (any, error) {
-			return s.loadFile(ownerID, fileID)
-		})
-		if err == nil {
-			if cached.ID == uuid.Nil {
-				return FileView{}, ErrNotFound
-			}
-			files := []FileView{cached}
-			if err := s.refreshAIStatuses(context.Background(), files); err != nil {
-				return FileView{}, err
-			}
-			return files[0], nil
-		}
-		if sourceErr, ok := platformcache.SourceLoadCause(err); ok {
-			return FileView{}, sourceErr
-		}
-	}
 	return s.loadFile(ownerID, fileID)
 }
 
 func (s *Service) loadFile(ownerID, fileID uuid.UUID) (FileView, error) {
 	var file FileView
 	err := s.db.Raw(`
-	        SELECT e.*, o.size_bytes, o.mime_type, o.sha256
+	        SELECT e.*, o.size_bytes, o.mime_type, o.sha256, o.content_generation
 	        FROM file_entries e
 	        JOIN file_objects o ON o.id = e.object_id AND o.status = 'ready'
 	        WHERE e.id = ? AND e.owner_id = ? AND e.deleted_at IS NULL`, fileID, ownerID).Scan(&file).Error
@@ -722,7 +614,7 @@ func (s *Service) RenameFileWithContext(ctx context.Context, ownerID, fileID uui
 		return FileView{}, err
 	}
 	var folderID uuid.UUID
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var epoch ownerepoch.Epoch
 		var entry FileEntry
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND deleted_at IS NULL", fileID, ownerID).First(&entry).Error; err != nil {
@@ -732,6 +624,9 @@ func (s *Service) RenameFileWithContext(ctx context.Context, ownerID, fileID uui
 			return ErrConflict
 		}
 		folderID = entry.FolderID
+		if entry.Name == name {
+			return nil
+		}
 		oldName := entry.Name
 		now := time.Now().UTC()
 		if err := tx.Model(&entry).Updates(map[string]any{"name": name, "name_normalized": normalized, "version": gorm.Expr("version + 1"), "updated_at": now}).Error; err != nil {
@@ -745,6 +640,9 @@ func (s *Service) RenameFileWithContext(ctx context.Context, ownerID, fileID uui
 		if epochErr != nil {
 			return epochErr
 		}
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, folderID), readversions.File(ownerID, fileID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFileUpdatedV1, AggregateID: entry.ID, AggregateVersion: version + 1,
 			Producer: "core-api", Payload: eventcontract.FileUpdatedV1{OwnerID: ownerID, FileEntryID: entry.ID, ObjectID: entry.ObjectID, OldName: oldName, NewName: name, ContentEpoch: epoch.ContentEpoch},
@@ -753,9 +651,7 @@ func (s *Service) RenameFileWithContext(ctx context.Context, ownerID, fileID uui
 	if err != nil {
 		return FileView{}, err
 	}
-	s.clearFile(ownerID, fileID)
-	s.clearFolder(ownerID, folderID)
-	return s.File(ownerID, fileID)
+	return s.FileWithContext(ctx, ownerID, fileID)
 }
 
 func (s *Service) MoveFile(ownerID, fileID, targetFolderID uuid.UUID, version int64) (FileView, error) {
@@ -764,7 +660,7 @@ func (s *Service) MoveFile(ownerID, fileID, targetFolderID uuid.UUID, version in
 
 func (s *Service) MoveFileWithContext(ctx context.Context, ownerID, fileID, targetFolderID uuid.UUID, version int64) (FileView, error) {
 	var oldFolderID uuid.UUID
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readversions.Transaction(readversions.Database(ctx, s.db), func(tx *gorm.DB) error {
 		var epoch ownerepoch.Epoch
 		var target Folder
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND owner_id = ? AND deleted_at IS NULL", targetFolderID, ownerID).First(&target).Error; err != nil {
@@ -776,6 +672,9 @@ func (s *Service) MoveFileWithContext(ctx context.Context, ownerID, fileID, targ
 		}
 		if entry.Version != version {
 			return ErrConflict
+		}
+		if entry.FolderID == targetFolderID {
+			return nil
 		}
 		oldFolderID = entry.FolderID
 		now := time.Now().UTC()
@@ -790,6 +689,9 @@ func (s *Service) MoveFileWithContext(ctx context.Context, ownerID, fileID, targ
 		if epochErr != nil {
 			return epochErr
 		}
+		if err := readversions.Mark(tx, "readable", readversions.Directory(ownerID, oldFolderID), readversions.Directory(ownerID, targetFolderID), readversions.File(ownerID, fileID)); err != nil {
+			return err
+		}
 		return outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{
 			EventType: eventcontract.EventFileUpdatedV1, AggregateID: entry.ID, AggregateVersion: version + 1,
 			Producer: "core-api", Payload: eventcontract.FileUpdatedV1{OwnerID: ownerID, FileEntryID: entry.ID, ObjectID: entry.ObjectID, OldFolderID: &oldFolderID, NewFolderID: &targetFolderID, ContentEpoch: epoch.ContentEpoch},
@@ -798,10 +700,7 @@ func (s *Service) MoveFileWithContext(ctx context.Context, ownerID, fileID, targ
 	if err != nil {
 		return FileView{}, err
 	}
-	s.clearFile(ownerID, fileID)
-	s.clearFolder(ownerID, oldFolderID)
-	s.clearFolder(ownerID, targetFolderID)
-	return s.File(ownerID, fileID)
+	return s.FileWithContext(ctx, ownerID, fileID)
 }
 
 func (s *Service) folder(ownerID, folderID uuid.UUID) (Folder, error) {

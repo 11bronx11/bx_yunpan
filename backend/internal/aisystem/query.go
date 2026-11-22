@@ -2,12 +2,14 @@ package aisystem
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -195,6 +197,44 @@ func (q *Query) GetOverview(ctx context.Context, r *pbv2.GetOverviewRequest) (*p
 		return nil, status.Error(codes.NotFound, "file unavailable")
 	}
 	f := refs.Files[0]
+	var out *pbv2.OverviewResponse
+	err = q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var proof struct {
+			Epoch      uuid.UUID
+			Revision   int64
+			ObservedAt time.Time
+		}
+		if err := tx.Raw(`SELECT d.epoch,COALESCE(v.revision,0) AS revision,statement_timestamp() AS observed_at
+     FROM ai_published_cache_domain d LEFT JOIN ai_published_read_versions v ON v.object_id=?`, f.ObjectId).Scan(&proof).Error; err != nil {
+			return err
+		}
+		reader := *q
+		reader.DB = tx
+		var err error
+		out, err = reader.overviewForRef(ctx, f)
+		if err == nil && proof.Revision > 0 {
+			out.CacheEvidence = &pbv2.ReadCacheEvidence{Epoch: proof.Epoch.String(), Revision: strconv.FormatInt(proof.Revision, 10), ObservedAt: proof.ObservedAt.UTC().Format(time.RFC3339Nano), ValidUntil: proof.ObservedAt.Add(time.Minute).UTC().Format(time.RFC3339Nano), Identity: f.ObjectId, ObjectId: f.ObjectId, ContentGeneration: strconv.FormatInt(f.ContentGeneration, 10)}
+		}
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err == nil {
+		_, err = q.Core.ValidateEvidence(ctx, &corepb.ValidateEvidenceRequest{Grant: r.Grant, Refs: []*corepb.EvidenceRef{evidenceRef(f)}})
+	}
+	return out, err
+}
+func (q *Query) GetCacheDomain(ctx context.Context, r *pbv2.CacheDomainRequest) (*pbv2.CacheDomainResponse, error) {
+	var row struct {
+		Epoch                 uuid.UUID
+		ConditionalEnabled    bool
+		ConfigurationRevision int64
+		DBTime                time.Time
+	}
+	if err := q.DB.WithContext(ctx).Raw("SELECT *,clock_timestamp() AS db_time FROM ai_published_cache_domain").Scan(&row).Error; err != nil {
+		return nil, status.Error(codes.Unavailable, "ai.unavailable")
+	}
+	return &pbv2.CacheDomainResponse{Epoch: row.Epoch.String(), ConditionalEnabled: row.ConditionalEnabled, ConfigurationRevision: row.ConfigurationRevision, DatabaseTime: row.DBTime.UTC().Format(time.RFC3339Nano)}, nil
+}
+func (q *Query) overviewForRef(ctx context.Context, f *corepb.FileRef) (*pbv2.OverviewResponse, error) {
 	caps, err := q.capabilities(ctx, &pbv2.ObjectRef{ObjectId: f.ObjectId, ContentGeneration: f.ContentGeneration, MimeType: f.MimeType})
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "ai.unavailable")
@@ -270,10 +310,6 @@ func (q *Query) GetOverview(ctx context.Context, r *pbv2.GetOverviewRequest) (*p
 	}
 	out.ModelVersion = strings.Join(models, "+")
 	out.PipelineVersion = strings.Join(pipeline, " · ")
-	_, err = q.Core.ValidateEvidence(ctx, &corepb.ValidateEvidenceRequest{Grant: r.Grant, Refs: []*corepb.EvidenceRef{evidenceRef(f)}})
-	if err != nil {
-		return nil, err
-	}
 	return out, nil
 }
 

@@ -37,8 +37,9 @@ func (FileEntry) TableName() string { return "file_entries" }
 
 type FileView struct {
 	FileEntry
-	SizeBytes int64
-	MimeType  string
-	SHA256    string
-	AIStatus  *string `json:"-"` // Read live; FileResponse adds it to the HTTP response.
+	ContentGeneration int64
+	SizeBytes         int64
+	MimeType          string
+	SHA256            string
+	AIStatus          *string `json:"-"` // Read live; FileResponse adds it to the HTTP response.
 }

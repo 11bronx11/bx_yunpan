@@ -34,6 +34,8 @@ type (
 		Control     *Store
 		Business    *gorm.DB // explicitly read-only connection to the business primary
 		Source      string
+		SourceTable string
+		ModuleName  string
 		Rows, Bytes int
 		Plan        Planner
 	}
@@ -41,10 +43,23 @@ type (
 
 const SubscriptionPlanVersion = 1
 
+func (r *Relay) module() string {
+	if r.ModuleName != "" {
+		return r.ModuleName
+	}
+	return "relay"
+}
 func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
+	table := r.SourceTable
+	if table == "" {
+		table = "outbox_events"
+	}
+	if table != "outbox_events" && table != "ai_cache_projection_outbox" {
+		return nil, ErrInvalid
+	}
 	var events []Event
 	err := r.Business.WithContext(ctx).Raw(`SELECT id,aggregate_id,event_type,payload,trace_context,event_xid::text,seq,created_at,aggregate_version
- FROM outbox_events
+ FROM `+table+`
  WHERE event_xid < pg_snapshot_xmin(pg_current_snapshot())
  AND (event_xid,seq) > (?::xid8,?) ORDER BY event_xid,seq LIMIT ?`, p.LastXID, p.LastSeq, r.Rows).Scan(&events).Error
 	if err != nil {
@@ -114,7 +129,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 	}
 	err = r.Control.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var live int64
-		if err := tx.Raw("SELECT count(*) FROM module_leases WHERE name='relay' AND token=? AND lease_until>clock_timestamp()", token).Scan(&live).Error; err != nil {
+		if err := tx.Raw("SELECT count(*) FROM module_leases WHERE name=? AND token=? AND lease_until>clock_timestamp()", r.module(), token).Scan(&live).Error; err != nil {
 			return err
 		}
 		if live != 1 {
@@ -184,7 +199,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 		}
 		last := events[len(events)-1]
 		return owned(tx.Exec(`UPDATE relay_positions SET last_xid=?::xid8,last_seq=?,version=version+1,updated_at=clock_timestamp()
-   WHERE source=? AND version=? AND EXISTS(SELECT 1 FROM module_leases WHERE name='relay' AND token=? AND lease_until>clock_timestamp())`, last.XID, last.Seq, r.Source, p.Version, token))
+   WHERE source=? AND version=? AND EXISTS(SELECT 1 FROM module_leases WHERE name=? AND token=? AND lease_until>clock_timestamp())`, last.XID, last.Seq, r.Source, p.Version, r.module(), token))
 	})
 	return len(events), err
 }

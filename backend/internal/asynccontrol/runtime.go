@@ -71,10 +71,10 @@ func (s *Store) RunModule(ctx context.Context, name, holder string, run func(con
 }
 
 func (r *Relay) Run(ctx context.Context, holder string, minPoll, maxPoll time.Duration, logger *slog.Logger) error {
-	return r.Control.RunModule(ctx, "relay", holder, func(live context.Context, token uuid.UUID) error {
+	return r.Control.RunModule(ctx, r.module(), holder, func(live context.Context, token uuid.UUID) error {
 		delay := minPoll
 		for live.Err() == nil {
-			if err := r.Control.RenewModule(live, "relay", token); err != nil {
+			if err := r.Control.RenewModule(live, r.module(), token); err != nil {
 				return err
 			}
 			read, cancel := context.WithTimeout(live, 5*time.Second)
