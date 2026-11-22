@@ -52,7 +52,7 @@ const hold = (key, blob) => {
   let current = objectURLs.get(key);
   if (!current) { current = { url: URL.createObjectURL(blob), refs: 0 }; objectURLs.set(key, current); }
   current.refs += 1; let released = false;
-  return { url: current.url, release: () => { if (released) return; released = true; current.refs -= 1; if (!current.refs) { URL.revokeObjectURL(current.url); objectURLs.delete(key); } } };
+  return { url: current.url, release: () => { if (released) return; released = true; current.refs -= 1; if (!current.refs && objectURLs.get(key) === current) { URL.revokeObjectURL(current.url); objectURLs.delete(key); } } };
 };
 const usable = value => value && performance.now() < value.deadline;
 const rememberURL = (key, result, serverDate) => {
@@ -70,7 +70,7 @@ export const capability = (id, purpose, { signal } = {}) => {
     const generation = cacheSession.generation; const epoch = cacheSession.epoch; const dirty = nodeEpochs.get(id) || 0;
     shared = { controller: new AbortController(), waiters: new Set() };
     shared.promise = conditionalApi(`/api/v1/files/${id}/${purpose === 'download' ? 'download-url' : 'preview'}`, { signal: shared.controller.signal }).then(response => {
-      if (generation !== cacheSession.generation || epoch !== cacheSession.epoch || dirty !== (nodeEpochs.get(id) || 0) || identity(nodes.get(id)) !== identity(file)) throw abort();
+      if (shared.controller.signal.aborted || generation !== cacheSession.generation || epoch !== cacheSession.epoch || dirty !== (nodeEpochs.get(id) || 0) || identity(nodes.get(id)) !== identity(file)) throw abort();
       return rememberURL(key, response.body, response.headers.get('Date'));
     }).finally(() => { if (requests.get(key) === shared) requests.delete(key); });
     requests.set(key, shared);

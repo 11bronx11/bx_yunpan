@@ -79,6 +79,7 @@ export const mutate = async (path, options = {}, key = mutationKey()) => {
     if (!valid()) throw new DOMException('Session ended', 'AbortError');
     const value = finish(result, userId);
     await savePending(userId, record, true, fence, valid);
+    if (!valid()) throw new DOMException('Session ended', 'AbortError');
     return value;
   } catch (error) {
     if (valid() && error.status && error.status < 500 && error.status !== 408 && error.status !== 410) {

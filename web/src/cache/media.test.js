@@ -1,5 +1,5 @@
 import { api, conditionalApi } from '../services/api';
-import { endCacheSession, startCacheSession } from './session';
+import { acceptEpoch, endCacheSession, startCacheSession } from './session';
 import { capability, invalidateMedia, rememberNodes, thumbnail } from './media';
 
 jest.mock('../services/api', () => ({ api: jest.fn(), conditionalApi: jest.fn() }));
@@ -97,4 +97,59 @@ test('a thumbnail requested after a file mutation does not join the obsolete des
   expect(held).toHaveProperty('url', 'blob:thumbnail'); held.release?.();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][0]).toBe('/current');
+});
+
+test('a failed obsolete descriptor cannot remove a replacement thumbnail request', async () => {
+  let failOld;
+  api.mockImplementationOnce(() => new Promise((resolve, reject) => { failOld = reject; }))
+    .mockResolvedValue({ items: [descriptor('current', '/current')] });
+  const old = thumbnail('image').catch(error => error);
+  while (!failOld) await pause();
+  invalidateMedia([{ type: 'file', resource_id: 'image' }]);
+  const controller = new AbortController();
+  const fresh = thumbnail('image', { signal: controller.signal }).catch(error => error);
+  try {
+    failOld(new Error('obsolete request failed'));
+    await pause(); await pause();
+    expect(api).toHaveBeenCalledTimes(2);
+    const held = await fresh;
+    expect(held).toHaveProperty('url', 'blob:thumbnail'); held.release?.();
+    expect(await old).toHaveProperty('name', 'AbortError');
+  } finally { controller.abort(); await fresh; }
+});
+
+test('a response delivered after every subscriber cancels cannot publish a download address', async () => {
+  let finish;
+  conditionalApi.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ body: { url: '/fresh', expires_at: new Date(Date.now() + 60000).toISOString() }, headers: { get: () => null } });
+  const controller = new AbortController();
+  const abandoned = capability('image', 'download', { signal: controller.signal }).catch(error => error);
+  controller.abort();
+  expect(await abandoned).toHaveProperty('name', 'AbortError');
+  finish({ body: { url: '/canceled', expires_at: new Date(Date.now() + 60000).toISOString() }, headers: { get: () => null } });
+  await pause();
+  await expect(capability('image', 'download')).resolves.toHaveProperty('url', '/fresh');
+  expect(conditionalApi).toHaveBeenCalledTimes(2);
+});
+
+test('releasing a thumbnail from a cleared session cannot revoke its replacement', async () => {
+  api.mockResolvedValue({ items: [descriptor()] });
+  let objectURL = 0;
+  URL.createObjectURL.mockImplementation(() => `blob:thumbnail-${objectURL += 1}`);
+  // Use the same account and epoch after a full cache reset.
+  endCacheSession(); startCacheSession('shared-thumbnail-account'); acceptEpoch('same-core-epoch');
+  const abandoned = await thumbnail('image');
+  endCacheSession(); startCacheSession('shared-thumbnail-account'); acceptEpoch('same-core-epoch');
+  const current = await thumbnail('image');
+  URL.revokeObjectURL.mockClear();
+  abandoned.release();
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  const joined = await thumbnail('image');
+  expect(joined.url).toBe(current.url);
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+  current.release();
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  joined.release();
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(current.url);
 });

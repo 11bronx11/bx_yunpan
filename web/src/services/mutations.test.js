@@ -63,3 +63,16 @@ test('switching accounts during pending-write recovery sends no confirmation und
   await pending;
   expect(api).not.toHaveBeenCalled();
 });
+
+test('switching accounts while saving a confirmed write rejects its late result', async () => {
+  let finishSave;
+  storage.pending.mockImplementation((userId, record, remove) => remove
+    ? new Promise(resolve => { finishSave = resolve; })
+    : Promise.resolve([]));
+  api.mockResolvedValue(success);
+  const pending = mutate('/folders', { method: 'POST', body: '{"name":"old-user"}' }, 'late-result').catch(error => error);
+  while (!finishSave) await Promise.resolve();
+  endCacheSession(); startCacheSession('new-account-after-write');
+  finishSave([]);
+  expect(await pending).toHaveProperty('name', 'AbortError');
+});
