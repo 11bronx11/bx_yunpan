@@ -19,7 +19,7 @@ scrape_configs:
   - job_name: bx-yunpan-workers
     metrics_path: /metrics
     dns_sd_configs:
-      - names: ["async-control", "object-worker", "media-worker", "gc-worker", "upload-worker", "search-indexer"]
+      - names: ["async-control", "object-worker", "media-worker", "gc-worker", "upload-worker", "cache-worker"]
         type: A
         port: 8083
     relabel_configs:
@@ -39,7 +39,7 @@ scrape_configs:
   - job_name: bx-yunpan-ai
     metrics_path: /metrics
     dns_sd_configs:
-      - names: ["aisvc", "ai-query", "ai-indexer"]
+      - names: ["core-internal", "ai-query", "ai-content-worker", "ai-embedding-worker", "ai-summary-worker", "ai-text-projector", "ai-vector-projector"]
         type: A
         port: 8083
     relabel_configs:

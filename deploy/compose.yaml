@@ -1365,12 +1365,11 @@ services:
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./otel/config.yaml:/etc/otelcol/config.yaml:ro
-    ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:13133:13133"
+    # Application exporters use Docker DNS; host ports may belong to otelcol.
+    expose: ["4317", "4318", "13133"]
     depends_on:
       - jaeger
+    mem_limit: 192m
     restart: unless-stopped
 
   jaeger:
@@ -1378,20 +1377,23 @@ services:
     image: ${DOCKER_REGISTRY:-docker.io}/jaegertracing/all-in-one:1.74.0
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "10000"
     ports:
       - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+    mem_limit: 256m
     restart: unless-stopped
 
   prometheus:
     profiles: ["observability"]
     image: ${DOCKER_REGISTRY:-docker.io}/prom/prometheus:v3.13.2
-    command: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.retention.time=3d"]
+    command: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.retention.time=3d", "--storage.tsdb.retention.size=512MB"]
     volumes:
       - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - ./prometheus/high-concurrency.rules.yaml:/etc/prometheus/high-concurrency.rules.yaml:ro
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
+    mem_limit: 256m
     restart: unless-stopped
 
   grafana:
@@ -1408,6 +1410,7 @@ services:
       - "127.0.0.1:3001:3000"
     depends_on:
       - prometheus
+    mem_limit: 384m
     restart: unless-stopped
 
   cache-worker:
