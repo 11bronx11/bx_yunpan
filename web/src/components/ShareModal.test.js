@@ -8,6 +8,76 @@ jest.mock('../services/share', () => ({ createShare: jest.fn(), updateShare: jes
 beforeEach(() => { jest.clearAllMocks(); createShare.mockResolvedValue({ share_key: 'saved-key', share: {} }); updateShare.mockResolvedValue({}); });
 const show = props => render(<ConfigProvider theme={{ token: { motion: false } }}><App><ShareModal open file={{ id: 'file-1', name: 'report.pdf' }} onCancel={jest.fn()} {...props} /></App></ConfigProvider>);
 
+describe('share key clipboard compatibility', () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  const setClipboard = value => Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
+  const setLegacyCopy = implementation => {
+    const copy = jest.fn(implementation);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: copy });
+    return copy;
+  };
+  const create = async () => {
+    show();
+    fireEvent.click(screen.getByRole('button', { name: '创建分享' }));
+    const input = await screen.findByLabelText('分享 Key');
+    const button = screen.getByRole('button', { name: '复制分享 Key' });
+    return { input, button };
+  };
+
+  afterEach(() => {
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    else delete navigator.clipboard;
+    if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand);
+    else delete document.execCommand;
+  });
+
+  test('copies with the Clipboard API when it is available', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+    const legacyCopy = setLegacyCopy(() => false);
+    const { button } = await create();
+    fireEvent.click(button);
+    expect(await screen.findByText('分享 Key 已复制')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith('saved-key');
+    expect(legacyCopy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['HTTP without Clipboard API', undefined],
+    ['browser without writeText', {}],
+    ['Clipboard API permission denied', { writeText: () => Promise.reject(new Error('NotAllowedError')) }],
+  ])('copies the exact key using the existing modal input: %s', async (_, clipboard) => {
+    setClipboard(clipboard);
+    const { input, button } = await create();
+    const legacyCopy = setLegacyCopy(() => {
+      expect(input).toHaveFocus();
+      expect(input.readOnly).toBe(true);
+      expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('saved-key');
+      return true;
+    });
+    input.setSelectionRange(2, 4);
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText('分享 Key 已复制')).toBeInTheDocument();
+    expect(legacyCopy).toHaveBeenCalledWith('copy');
+    expect(button).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4]);
+  });
+
+  test('keeps the existing failure message when copying is refused', async () => {
+    setClipboard(undefined);
+    setLegacyCopy(() => false);
+    const { input, button } = await create();
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText('复制失败，请手动选择分享 Key')).toBeInTheDocument();
+    expect(screen.queryByText('分享 Key 已复制')).not.toBeInTheDocument();
+    expect(input).toHaveValue('saved-key');
+    expect(button).toHaveFocus();
+  });
+});
+
 test('creates only after confirmation and defaults to seven days', async () => {
   show();
   expect(createShare).not.toHaveBeenCalled();

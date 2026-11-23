@@ -9,7 +9,7 @@ import { useAsk } from '../contexts/AskContext';
 
 const Header = styled.header`width: min(calc(100% - 64px), 1280px); margin: 20px auto 0; @media (max-width: 900px) { width: calc(100% - 28px); margin-top: 14px; }`;
 const Bar = styled.div`display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 16px; align-items: center; min-width: 0; min-height: 60px; padding: 7px 12px; border: 1px solid var(--ink); border-radius: var(--radius-pill); background: rgba(255,255,255,.94); box-shadow: 0 3px 0 var(--ink); @media (max-width: 900px) { display: flex; }`;
-const Brand = styled(NavLink)`display: flex; justify-self: start; flex: 0 0 auto; gap: 9px; align-items: center; color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap;`;
+const Brand = styled.div`display: flex; justify-self: start; flex: 0 0 auto; gap: 9px; align-items: center; color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap;`;
 const Mark = styled.span`width: 22px; height: 22px; border: 1px solid var(--ink); border-radius: 50% 44% 50% 36%; background: var(--lime); transform: rotate(-18deg);`;
 const Nav = styled.nav`display: flex; justify-content: center; gap: 4px; @media (max-width: 900px) { display: none; }`;
 const Item = styled(NavLink)`display: inline-flex; gap: 7px; align-items: center; min-height: 40px; padding: 0 14px; border-radius: var(--radius-pill); color: var(--ink); text-decoration: none; .ant-badge, .ant-badge .anticon { color: inherit; } &:hover { color: var(--ink); background: var(--surface-hover); } &.active, &.active:hover { color: var(--white); background: var(--ink); }`;
@@ -38,7 +38,7 @@ const NavBar = () => {
     selectedKeys: [location.pathname],
     onClick: ({ key }) => { if (key === 'logout') signOut(); else navigate(key); },
   };
-  return <Header><Bar><Brand to="/drive"><Mark /><span>BX YUNPAN</span></Brand><Nav>{links.map(link => <Item key={link.to} to={link.to} className={location.pathname === link.to ? 'active' : ''}>{link.icon}{link.text}</Item>)}</Nav><Dropdown menu={accountMenu} trigger={['click']} placement="bottomRight"><Account type="button" aria-label="打开账户菜单">{user?.username}</Account></Dropdown><Dropdown menu={mobileMenu} trigger={['click']} placement="bottomRight"><Mobile icon={<MenuOutlined />} aria-label="打开导航" /></Dropdown></Bar></Header>;
+  return <Header><Bar><Brand><Mark /><span>BX YUNPAN</span></Brand><Nav>{links.map(link => <Item key={link.to} to={link.to} className={location.pathname === link.to ? 'active' : ''}>{link.icon}{link.text}</Item>)}</Nav><Dropdown menu={accountMenu} trigger={['click']} placement="bottomRight"><Account type="button" aria-label="打开账户菜单">{user?.username}</Account></Dropdown><Dropdown menu={mobileMenu} trigger={['click']} placement="bottomRight"><Mobile icon={<MenuOutlined />} aria-label="打开导航" /></Dropdown></Bar></Header>;
 };
 
 export default NavBar;

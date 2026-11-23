@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { App, Button, DatePicker, Input, Modal, Select, Space } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { createShare, updateShare } from '../services/share';
+import { copyText } from '../utils/clipboard';
 
 export const formatShareExpiry = value => value ? new Date(value).toLocaleString() : '长期有效';
 
@@ -15,6 +16,7 @@ const ShareForm = ({ file, share, onCancel, onSaved }) => {
   const [result, setResult] = useState(null);
   const [now, setNow] = useState(Date.now());
   const pending = useRef(false);
+  const keyInput = useRef(null);
   useEffect(() => {
     if (!share?.expires_at) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -48,7 +50,7 @@ const ShareForm = ({ file, share, onCancel, onSaved }) => {
     } finally { pending.current = false; setBusy(false); }
   };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(result.share_key); message.success('分享 Key 已复制'); }
+    try { await copyText(result.share_key, keyInput.current?.input); message.success('分享 Key 已复制'); }
     catch { message.error('复制失败，请手动选择分享 Key'); }
   };
   return <Modal open title={result ? '分享已创建' : share ? '修改分享有效期' : '创建分享'} onCancel={onCancel}
@@ -57,7 +59,7 @@ const ShareForm = ({ file, share, onCancel, onSaved }) => {
     <Space direction="vertical" size={16} style={{ width: '100%', paddingTop: 8 }}>
       <strong style={{ overflowWrap: 'anywhere' }}>{file?.name || share?.file_name}</strong>
       {result ? <>
-        <Input aria-label="分享 Key" readOnly value={result.share_key} addonAfter={<Button aria-label="复制分享 Key" type="text" icon={<CopyOutlined />} onClick={copy} />} />
+        <Input ref={keyInput} aria-label="分享 Key" readOnly value={result.share_key} addonAfter={<Button aria-label="复制分享 Key" type="text" icon={<CopyOutlined />} onClick={copy} />} />
         <div>有效期：{formatShareExpiry(result.share?.expires_at)}</div>
         <div>请保存分享 Key，关闭后无法再次查看。</div>
       </> : <>
@@ -69,7 +71,6 @@ const ShareForm = ({ file, share, onCancel, onSaved }) => {
           { value: 'forever', label: '长期有效' }, { value: 'custom', label: '自定义时间' },
         ]} />
         {period === 'custom' && <DatePicker aria-label="过期时间" popupClassName="share-expiry-popup" showTime value={date} onChange={setDate} style={{ width: '100%' }} />}
-        {share && <div>所选天数从本次保存起重新计算。</div>}
         </>}
       </>}
     </Space>
