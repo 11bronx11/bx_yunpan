@@ -240,42 +240,32 @@ func runChainWhiteboxChecks(t *testing.T, ctx context.Context, business, control
 				t.Errorf("%s: %d inconsistent rows", check.name, count)
 			}
 		}
-		if cfg.Async.ProtocolVersion == 3 {
-			var legacy int64
-			if err := control.Raw(`SELECT (SELECT count(*) FROM results)+(SELECT count(*) FROM executions)+(SELECT count(*) FROM task_deliveries)+(SELECT count(*) FROM task_continuations)`).Scan(&legacy).Error; err != nil {
+		if aidb != nil {
+			var legacyArtifacts bool
+			if err := aidb.Raw("SELECT to_regclass(format('%I.ai_artifact_manifests', current_schema())) IS NOT NULL").Scan(&legacyArtifacts).Error; err != nil || legacyArtifacts {
+				t.Fatal("new AI schema contains the old artifact table", legacyArtifacts, err)
+			}
+			var done []string
+			if err := control.Table("tasks").Select("id::text").Where("state='done' AND effect_target='ai'").Scan(&done).Error; err != nil {
 				t.Fatal(err)
 			}
-			observed["v3_legacy_protocol_rows"] = legacy
-			if legacy != 0 {
-				t.Error("v3 wrote legacy execution tables", legacy)
+			var receipts []struct {
+				TaskID string
+				Count  int64
 			}
-			if aidb != nil {
-				var artifacts int64
-				if err := aidb.Table("ai_artifact_manifests").Count(&artifacts).Error; err != nil || artifacts != 0 {
-					t.Fatal("v3 generic AI artifacts", artifacts, err)
-				}
-				var done []string
-				if err := control.Table("tasks").Select("id::text").Where("state='done' AND effect_target='ai'").Scan(&done).Error; err != nil {
-					t.Fatal(err)
-				}
-				var receipts []struct {
-					TaskID string
-					Count  int64
-				}
-				if err := aidb.Table("ai_commit_receipts").Select("task_id::text,count(*)").Group("task_id").Find(&receipts).Error; err != nil {
-					t.Fatal(err)
-				}
-				byTask := map[string]int64{}
-				for _, receipt := range receipts {
-					byTask[receipt.TaskID] = receipt.Count
-				}
-				for _, id := range done {
-					if byTask[id] != 1 {
-						t.Errorf("completed AI task %s has %d receipts", id, byTask[id])
-					}
-				}
-				observed["completed_ai_receipts_checked"] = int64(len(done))
+			if err := aidb.Table("ai_commit_receipts").Select("task_id::text,count(*)").Group("task_id").Find(&receipts).Error; err != nil {
+				t.Fatal(err)
 			}
+			byTask := map[string]int64{}
+			for _, receipt := range receipts {
+				byTask[receipt.TaskID] = receipt.Count
+			}
+			for _, id := range done {
+				if byTask[id] != 1 {
+					t.Errorf("completed AI task %s has %d receipts", id, byTask[id])
+				}
+			}
+			observed["completed_ai_receipts_checked"] = int64(len(done))
 		}
 		raw, _ := json.Marshal(observed)
 		t.Logf("WHITEBOX domain %s", raw)

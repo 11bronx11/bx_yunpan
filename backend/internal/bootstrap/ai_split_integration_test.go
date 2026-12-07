@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
-	"github.com/11bronx11/bx_yunpan/backend/internal/asyncjobs"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/11bronx11/bx_yunpan/backend/internal/testfault"
@@ -46,22 +45,12 @@ func TestAISplitRealDependencies(t *testing.T) {
 	if os.Getenv("TEST_AI_SPLIT") != "true" {
 		t.Skip("TEST_AI_SPLIT enables isolated full-chain resources")
 	}
-	protocol := "2"
-	if os.Getenv("TEST_AI_PROTOCOL_VERSION") == "3" {
-		protocol = "3"
-	}
-	t.Setenv("ASYNC_PROTOCOL_VERSION", protocol)
 	for _, key := range []string{"TEST_POSTGRES_DSN", "TEST_CONTROL_POSTGRES_DSN", "TEST_AI_POSTGRES_DSN", "TEST_POSTGRES_READONLY_DSN", "TEST_RABBITMQ_URL", "TEST_RABBITMQ_MANAGEMENT_URL", "TEST_MINIO_ENDPOINT", "TEST_SEARCH_ES_ENDPOINT", "TEST_SEARCH_QDRANT_ENDPOINT", "TEST_ETCD_ENDPOINT"} {
 		if os.Getenv(key) == "" {
 			t.Fatalf("missing %s", key)
 		}
 	}
 	biz, ctrl, aidb := testdb.Business(t), testdb.Control(t), testdb.AI(t)
-	if protocol == "3" {
-		if e := ctrl.Exec("UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; e != nil {
-			t.Fatal(e)
-		}
-	}
 	scoped := func(db *gorm.DB, key string) string {
 		var schema string
 		if err := db.Raw("SELECT current_schema()").Scan(&schema).Error; err != nil {
@@ -73,7 +62,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("search_path", schema+",public")
-		q.Set("options", "-c bx.coordination_protocol=v"+protocol+" -c bx.ai_protocol=v"+protocol)
+		q.Set("options", "-c bx.coordination_protocol=v3 -c bx.ai_protocol=v3")
 		u.RawQuery = q.Encode()
 		return u.String()
 	}
@@ -138,20 +127,24 @@ func TestAISplitRealDependencies(t *testing.T) {
 	}
 	esEndpoint, qdEndpoint := proxy("TEST_SEARCH_ES_ENDPOINT", &esFail, &esGate), proxy("TEST_SEARCH_QDRANT_ENDPOINT", &qdFail, &qdGate)
 	roleDSNs := map[string]string{}
-	for _, kind := range []string{"query", "compute", "commit", "cache_source"} {
+	for _, kind := range []string{"query", "commit", "cache_source", "cache_receipt"} {
 		role := "ai_" + kind + "_" + suffix
 		password := uuid.NewString()
-		if err := aidb.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s';GRANT USAGE ON SCHEMA %s TO %s", role, password, aiSchema, role)).Error; err != nil {
+		if err := aidb.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s';GRANT USAGE ON SCHEMA %s, public TO %s", role, password, aiSchema, role)).Error; err != nil {
 			t.Fatal(err)
 		}
 		// Cleanup runs after online pools close, before the fixture schema drops.
 		t.Cleanup(func() { _ = aidb.Exec("DROP OWNED BY " + role).Error; _ = aidb.Exec("DROP ROLE " + role).Error })
-		if kind == "cache_source" {
-			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_cache_projection_outbox TO %s", aiSchema, role)).Error; err != nil {
+		if kind == "cache_source" || kind == "cache_receipt" {
+			privileges, table := "SELECT", "ai_cache_projection_outbox"
+			if kind == "cache_receipt" {
+				privileges, table = "SELECT,INSERT", "cache_projection_receipts"
+			}
+			if err := aidb.Exec(fmt.Sprintf("GRANT %s ON %s.%s TO %s", privileges, aiSchema, table, role)).Error; err != nil {
 				t.Fatal(err)
 			}
 		} else if kind == "commit" {
-			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %s TO %s", aiSchema, role)).Error; err != nil {
+			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %s TO %s; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA %s TO %s", aiSchema, role, aiSchema, role)).Error; err != nil {
 				t.Fatal(err)
 			}
 		} else {
@@ -159,17 +152,6 @@ func TestAISplitRealDependencies(t *testing.T) {
 			_ = aidb.Raw("SELECT viewname FROM pg_views WHERE schemaname=? AND viewname LIKE 'ai_published_%'", aiSchema).Scan(&views)
 			for _, v := range views {
 				if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.%s TO %s", aiSchema, v, role)).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
-			if kind == "compute" {
-				if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_summary_checkpoints TO %s", aiSchema, role)).Error; err != nil {
-					t.Fatal(err)
-				}
-				if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_projection_catalog TO %s", aiSchema, role)).Error; err != nil {
-					t.Fatal(err)
-				}
-				if err := aidb.Exec(fmt.Sprintf("GRANT INSERT ON %s.ai_artifact_manifests TO %s", aiSchema, role)).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -194,7 +176,8 @@ func TestAISplitRealDependencies(t *testing.T) {
 		readerDSN.Host = businessFault.Address
 	}
 	t.Setenv("AI_CACHE_SOURCE_DSN", roleDSNs["cache_source"])
-	for key, value := range map[string]string{"POSTGRES_PRIMARY_DSN": bizDSN, "POSTGRES_READONLY_DSN": readerDSN.String(), "ASYNC_CONTROL_DSN": ctrlDSN, "RABBITMQ_URL": os.Getenv("TEST_RABBITMQ_URL"), "S3_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_PUBLIC_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_ACCESS_KEY": os.Getenv("TEST_MINIO_ACCESS_KEY"), "S3_SECRET_KEY": os.Getenv("TEST_MINIO_SECRET_KEY"), "S3_BUCKET": "ai-split-" + suffix, "S3_PUBLIC_PATH_PREFIX": "", "AI_QUERY_DSN": roleDSNs["query"], "AI_COMPUTE_DSN": roleDSNs["compute"], "AI_COMMIT_DSN": roleDSNs["commit"], "AI_ENABLED": "true", "AI_PROVIDER": "fake", "AI_PROFILE_ID": "smoke-" + suffix, "AI_PROJECTION_NAMESPACE": "bx-ai-test-" + suffix, "AI_PROFILE_REVISION": "v1", "ETCD_ENABLED": "true", "ETCD_ENDPOINTS": os.Getenv("TEST_ETCD_ENDPOINT"), "PARSER_WORKER_DIR": "../../parser_worker", "PARSER_REMOTE_ENABLED": "true", "PARSER_SERVICE_TOKEN": uuid.NewString(), "CORE_INTERNAL_SERVICE_TOKEN": uuid.NewString(), "AI_QUERY_SERVICE_TOKEN": uuid.NewString(), "CACHE_ENABLED": "false", "AI_RATE_LIMIT_ENABLED": "false", "POSTGRES_MAX_OPEN_CONNS": "2", "POSTGRES_MAX_IDLE_CONNS": "1", "ASYNC_CONTROL_MAX_OPEN_CONNS": "2", "ASYNC_CONTROL_CRITICAL_CONNS": "1", "ASYNC_WORKER_CONCURRENCY": "1", "ASYNC_BROKER_PREFIX": "bx.ai.test." + suffix, "ASYNC_RETRY_BASE": "100ms", "ASYNC_RETRY_CAP": "1s", "SEARCH_READ_BACKEND": "es_qdrant", "SEARCH_WRITE_BACKENDS": "postgres,es_qdrant", "SEARCH_ES_ENDPOINT": esEndpoint, "SEARCH_QDRANT_ENDPOINT": qdEndpoint, "AI_EMBEDDING_REVISION": "config-v1", "AI_SUMMARY_REVISION": "config-v1", "AI_SUMMARY_PROMPT_VERSION": "overview-v1"} {
+	t.Setenv("AI_CACHE_RECEIPT_DSN", roleDSNs["cache_receipt"])
+	for key, value := range map[string]string{"POSTGRES_PRIMARY_DSN": bizDSN, "POSTGRES_READONLY_DSN": readerDSN.String(), "ASYNC_CONTROL_DSN": ctrlDSN, "RABBITMQ_URL": os.Getenv("TEST_RABBITMQ_URL"), "S3_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_PUBLIC_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_ACCESS_KEY": os.Getenv("TEST_MINIO_ACCESS_KEY"), "S3_SECRET_KEY": os.Getenv("TEST_MINIO_SECRET_KEY"), "S3_BUCKET": "ai-split-" + suffix, "S3_PUBLIC_PATH_PREFIX": "", "AI_QUERY_DSN": roleDSNs["query"], "AI_COMMIT_DSN": roleDSNs["commit"], "AI_ENABLED": "true", "AI_PROVIDER": "fake", "AI_PROFILE_ID": "smoke-" + suffix, "AI_PROJECTION_NAMESPACE": "bx-ai-test-" + suffix, "AI_PROFILE_REVISION": "v1", "ETCD_ENABLED": "true", "ETCD_ENDPOINTS": os.Getenv("TEST_ETCD_ENDPOINT"), "PARSER_WORKER_DIR": "../../parser_worker", "PARSER_REMOTE_ENABLED": "true", "PARSER_SERVICE_TOKEN": uuid.NewString(), "CORE_INTERNAL_SERVICE_TOKEN": uuid.NewString(), "AI_QUERY_SERVICE_TOKEN": uuid.NewString(), "CACHE_ENABLED": "false", "AI_RATE_LIMIT_ENABLED": "false", "POSTGRES_MAX_OPEN_CONNS": "2", "POSTGRES_MAX_IDLE_CONNS": "1", "ASYNC_CONTROL_MAX_OPEN_CONNS": "2", "ASYNC_CONTROL_CRITICAL_CONNS": "1", "ASYNC_WORKER_CONCURRENCY": "1", "ASYNC_BROKER_PREFIX": "bx.ai.test." + suffix, "ASYNC_RETRY_BASE": "100ms", "ASYNC_RETRY_CAP": "1s", "SEARCH_READ_BACKEND": "es_qdrant", "SEARCH_WRITE_BACKENDS": "postgres,es_qdrant", "SEARCH_ES_ENDPOINT": esEndpoint, "SEARCH_QDRANT_ENDPOINT": qdEndpoint, "AI_EMBEDDING_REVISION": "config-v1", "AI_SUMMARY_REVISION": "config-v1", "AI_SUMMARY_PROMPT_VERSION": "overview-v1"} {
 		t.Setenv(key, value)
 	}
 	for _, prefix := range []string{"AI_SCOPE", "AI_PROCESSING"} {
@@ -303,10 +286,6 @@ func TestAISplitRealDependencies(t *testing.T) {
 			}
 		}
 	}()
-	s := asynccontrol.New(ctrl)
-	if err := asyncjobs.CheckImport(ctx, biz, s); err != nil {
-		t.Fatal(err)
-	}
 	var wg sync.WaitGroup
 	logs := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stops := map[string]func(){}
@@ -670,13 +649,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 	}
 }
 
-func TestAISplitDirectRealDependencies(t *testing.T) {
-	t.Setenv("TEST_AI_PROTOCOL_VERSION", "3")
-	TestAISplitRealDependencies(t)
-}
-
 func TestAISplitDirectFailureIsolationRealDependencies(t *testing.T) {
-	t.Setenv("TEST_AI_PROTOCOL_VERSION", "3")
 	t.Setenv("TEST_AI_ASYNC_FAULTS", "true")
 	TestAISplitRealDependencies(t)
 }

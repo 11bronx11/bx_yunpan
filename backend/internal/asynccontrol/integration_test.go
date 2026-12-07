@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -47,7 +48,7 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	paths, err := filepath.Glob("../../control-migrations/*.up.sql")
+	paths, err := filepath.Glob(filepath.Join(testdb.LegacyMigrations(t, "control-migrations"), "*.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

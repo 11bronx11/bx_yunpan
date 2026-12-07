@@ -33,15 +33,9 @@ case "$phase" in
     batch rebuild-plan
     batch handoff
     batch enqueue-intents
-    echo "AI migration prepared: $run_id; start explicit roles, then run ./deploy/ai-upgrade.sh archive $run_id."
+    echo "AI migration prepared: $run_id; start explicit roles, then run ./deploy/ai-upgrade.sh verify $run_id."
     ;;
   inspect) tool inspect ;;
   verify) tool verify --run "$run_id" --batch 100 ;;
-  archive)
-    [[ ${AI_LEGACY_WRITERS_STOPPED:-false} == true ]] || { echo 'AI_LEGACY_WRITERS_STOPPED=true required.' >&2; exit 1; }
-    batch verify
-    tool cutover-check --run "$run_id"
-    "${compose[@]}" run --rm --no-deps -T migrate archive up
-    ;;
-  *) echo 'Usage: ./deploy/ai-upgrade.sh inspect|prepare|verify|archive [RUN_UUID]' >&2; exit 2 ;;
+  *) echo 'Usage: ./deploy/ai-upgrade.sh inspect|prepare|verify [RUN_UUID]' >&2; exit 2 ;;
 esac

@@ -54,9 +54,7 @@ x-app-environment: &app-environment
   POSTGRES_PRIMARY_DSN: ${POSTGRES_PRIMARY_DSN:-${POSTGRES_DSN:-postgres://${POSTGRES_USER:-yunpan}:${POSTGRES_PASSWORD:-yunpan}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}}
   POSTGRES_DSN: ${POSTGRES_DSN:-${POSTGRES_PRIMARY_DSN:-postgres://${POSTGRES_USER:-yunpan}:${POSTGRES_PASSWORD:-yunpan}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}}
   POSTGRES_READONLY_DSN: ${POSTGRES_READONLY_DSN:-postgres://${POSTGRES_READER_USER:-yunpan_async_reader}:${POSTGRES_READER_PASSWORD:-${POSTGRES_PASSWORD:-yunpan}}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}
-  ASYNC_LEGACY_BROKER_PREFIX: "${ASYNC_LEGACY_BROKER_PREFIX:-bx.async.v1}"
-  ASYNC_PROTOCOL_VERSION: ${ASYNC_PROTOCOL_VERSION:-2}
-  ASYNC_BROKER_PREFIX: ${ASYNC_BROKER_PREFIX:-bx.async.v2}
+  ASYNC_BROKER_PREFIX: ${ASYNC_BROKER_PREFIX:-bx.async.v3}
   ASYNC_MAX_ATTEMPTS: ${ASYNC_MAX_ATTEMPTS:-12}
   ASYNC_MAX_DISPATCHES: ${ASYNC_MAX_DISPATCHES:-20}
   ASYNC_TASK_LIFETIME: ${ASYNC_TASK_LIFETIME:-24h}
@@ -614,7 +612,7 @@ services:
     restart: "no"
 
   async-import:
-    profiles: ["app"]
+    profiles: ["async-admin"]
     image: bx-yunpan-async-import:${APP_IMAGE_TAG:-local}
     build:
       context: ../backend
@@ -627,34 +625,6 @@ services:
       minio-init: {condition: service_completed_successfully}
       migrate-control: {condition: service_completed_successfully}
       async-reader-init: {condition: service_completed_successfully}
-    restart: "no"
-
-  async-handover:
-    profiles: ["async-admin"]
-    image: bx-yunpan-async-handover:${APP_IMAGE_TAG:-local}
-    build:
-      context: ../backend
-      args: {TARGET: async-handover, GO_VERSION: "${GO_VERSION:-1.25.13}"}
-    environment:
-      <<: *app-environment
-      ASYNC_LEGACY_WRITERS_STOPPED: "${ASYNC_LEGACY_WRITERS_STOPPED:-false}"
-      ASYNC_LEGACY_BROKER_PREFIX: "${ASYNC_LEGACY_BROKER_PREFIX:-bx.async.v1}"
-      DASHSCOPE_API_KEY: ""
-    command: ["inspect"]
-    restart: "no"
-
-  ai-direct-admin:
-    profiles: ["async-admin"]
-    image: bx-yunpan-ai-direct-admin:${APP_IMAGE_TAG:-local}
-    build:
-      context: ../backend
-      args: {TARGET: ai-direct-admin, GO_VERSION: "${GO_VERSION:-1.25.13}"}
-    environment:
-      <<: *app-environment
-      AI_MIGRATION_DSN: ${AI_MIGRATION_DSN:-postgres://${AI_POSTGRES_USER:-yunpan_ai}:${AI_POSTGRES_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
-      AI_LEGACY_WRITERS_STOPPED: "${AI_LEGACY_WRITERS_STOPPED:-false}"
-      DASHSCOPE_API_KEY: ""
-    command: ["inspect"]
     restart: "no"
 
   async-control:
@@ -1242,7 +1212,6 @@ services:
     environment: *app-environment
     expose: ["8083"]
     depends_on:
-      async-import: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       minio-init: {condition: service_completed_successfully}
@@ -1299,7 +1268,6 @@ services:
         TARGET: aisvc
     environment: *app-environment
     depends_on:
-      async-import: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
       migrate:
         condition: service_completed_successfully
@@ -1329,7 +1297,6 @@ services:
       AI_SERVICE_ROLE: indexer
     expose: ["8083"]
     depends_on:
-      async-import: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       minio-init: {condition: service_completed_successfully}

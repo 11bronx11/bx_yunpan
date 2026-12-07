@@ -3,7 +3,6 @@ package aisystem
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +20,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestRetainedMigrationResumeBudgetsAndArchive(t *testing.T) {
-	biz := testdb.Business(t)
+func TestRetainedMigrationResumeAndBudgets(t *testing.T) {
+	biz := testdb.LegacyBusiness(t)
 	db, s := databases(t)
 	ctx := context.Background()
 	t.Setenv("AI_LEGACY_WRITERS_STOPPED", "true")
@@ -126,26 +125,9 @@ func TestRetainedMigrationResumeBudgetsAndArchive(t *testing.T) {
 	if _, err := m.CutoverCheck(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	var schema string
-	_ = biz.Raw("SELECT current_schema()").Scan(&schema)
-	archiveSchema := schema + "_ai_legacy_20261116"
-	t.Cleanup(func() { _ = biz.Exec(`DROP SCHEMA IF EXISTS "` + archiveSchema + `" CASCADE`).Error })
-	for _, direction := range []string{"up", "down"} {
-		raw, err := os.ReadFile("../../archive-migrations/000001_archive_legacy_ai_search." + direction + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := biz.Exec(string(raw)).Error; err != nil {
-			t.Fatal("archive "+direction, err)
-		}
-		table := schema + ".ai_documents"
-		if direction == "up" {
-			table = archiveSchema + ".ai_documents"
-		}
-		var stored string
-		if err := biz.Table(table).Select("summary").Where("id=?", doc.ID).Scan(&stored).Error; err != nil || stored != summary {
-			t.Fatal("archive lost original content", err)
-		}
+	var stored string
+	if err := biz.Table("ai_documents").Select("summary").Where("id=?", doc.ID).Scan(&stored).Error; err != nil || stored != summary {
+		t.Fatal("migration altered the original content", err)
 	}
 	var total int64
 	_ = biz.Table("file_objects").Count(&total)
@@ -205,7 +187,7 @@ func TestMigrationAttachesJobsWithoutChangingFrozenWork(t *testing.T) {
 }
 
 func TestUnmappedLegacyJobGetsDurableCoreConclusion(t *testing.T) {
-	biz := testdb.Business(t)
+	biz := testdb.LegacyBusiness(t)
 	db, store := databases(t)
 	ctx := context.Background()
 	t.Setenv("AI_LEGACY_WRITERS_STOPPED", "true")
@@ -236,7 +218,7 @@ func TestUnmappedLegacyJobGetsDurableCoreConclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := m.CutoverCheck(ctx, run); err == nil {
-		t.Fatal("archive accepted a processing historical job")
+		t.Fatal("cutover accepted a processing historical job")
 	}
 	var task asynccontrol.Task
 	if err := store.DB.Where("kind='ai.job.finish'").Take(&task).Error; err != nil {

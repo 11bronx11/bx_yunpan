@@ -23,10 +23,7 @@ if 'redis-coordination' in running:env.update(REDIS_COORDINATION_ADDR='redis-coo
 if running & {'ai-text-projector','ai-vector-projector'}:env['SEARCH_INDEX_ENABLED']='true'
 if 'elasticsearch' in running:env.update(SEARCH_WRITE_BACKENDS='es_qdrant',SEARCH_ES_ENDPOINT=env.get('SEARCH_ES_ENDPOINT') or 'http://elasticsearch:9200',SEARCH_QDRANT_ENDPOINT=env.get('SEARCH_QDRANT_ENDPOINT') or 'http://qdrant:6333')
 model=json.loads(subprocess.check_output(base+['config','--format','json'],env=env))
-if model['services']['async-control']['environment'].get('ASYNC_BROKER_PREFIX')=='bx.async.v1':
-    env['ASYNC_BROKER_PREFIX']='bx.async.v2'
-    model=json.loads(subprocess.check_output(base+['config','--format','json'],env=env))
-required={'api','async-control','upload-worker','object-worker','media-worker','gc-worker'}
+required={'api','async-control','upload-worker','object-worker','media-worker','gc-worker','cache-worker'}
 appenv=model['services']['api']['environment']
 if appenv.get('AI_ENABLED','true')=='true':
     required.update({'core-internal','ai-query','ai-content-worker','ai-embedding-worker','ai-summary-worker'})

@@ -144,5 +144,5 @@ stopped_services=()
 wait_http "$base_url/readyz" 200 30
 "$deploy_dir/status.sh" | tee "$artifact_dir/status.txt"
 "$deploy_dir/config-check.sh" | tee "$artifact_dir/config-check.txt"
-psql -Atc "select 'migration=' || version || ':' || dirty from schema_migrations order by version desc limit 1; select 'outbox_pending=' || count(*) from outbox_events where status <> 'published'; select 'outbox_delivery_pending=' || count(*) from outbox_deliveries where status <> 'published'; select 'storage_non_terminal=' || count(*) from storage_operations where state in ('pending','running','failed');" | tee "$artifact_dir/database-state.txt"
+psql -Atc "select 'migration=' || version || ':' || dirty from schema_migrations order by version desc limit 1; select 'outbox_retained=' || count(*) from outbox_events; select 'storage_non_terminal=' || count(*) from storage_operations where state in ('pending','running','failed');" | tee "$artifact_dir/database-state.txt"
 echo "LOCAL_STAGING_REHEARSAL=PASS"

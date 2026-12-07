@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
+const legacyMigrationsDir = process.env.AUDIT_LEGACY_MIGRATIONS_DIR;
+assert.ok(legacyMigrationsDir, 'Set AUDIT_LEGACY_MIGRATIONS_DIR to the original migration directory through version 000022.');
+const migrationName = '000022_hot_path_indexes.up.sql';
+const migration = readFileSync(join(legacyMigrationsDir, migrationName), 'utf8');
 const database = process.env.AUDIT_MIGRATION_DATABASE ?? `lock22_${Date.now()}`;
 assert.match(database, /^lock22_[0-9]+$/);
 const container = 'bx-yunpan-hc-postgres-1';
@@ -23,8 +29,12 @@ const asyncSQL = text => {
 if (!process.env.AUDIT_MIGRATION_DATABASE) sql(`CREATE DATABASE ${database};`, 'hc');
 const dsn = `postgres://hc:hc-local-only@127.0.0.1:15432/${database}?sslmode=disable`;
 for (const command of (process.env.AUDIT_MIGRATION_DATABASE ? [] : ['up', 'down-one'])) {
-  execFileSync('./bin/hc-migrate', [command], { cwd: 'backend', env: { ...process.env, POSTGRES_PRIMARY_DSN: dsn }, stdio: 'pipe' });
+  const source = pathToFileURL(resolve(legacyMigrationsDir)).href;
+  execFileSync('./bin/hc-migrate', [command], {
+    cwd: 'backend', env: { ...process.env, POSTGRES_PRIMARY_DSN: dsn, MIGRATIONS_SOURCE: source }, stdio: 'pipe'
+  });
 }
+assert.equal(sql('SELECT version, dirty FROM schema_migrations').trim(), '21|f');
 sql(`
 INSERT INTO users(id, username, username_normalized, password_hash) VALUES (md5('lock22-user')::uuid, 'lock22-user', 'lock22-user', 'test') ON CONFLICT DO NOTHING;
 INSERT INTO folders(id, owner_id, name, name_normalized) VALUES (md5('lock22-folder')::uuid, md5('lock22-user')::uuid, '/', '/') ON CONFLICT DO NOTHING;
@@ -38,8 +48,7 @@ INSERT INTO outbox_deliveries(event_id, transport, destination, status)
  SELECT id, 'asynq', 'file.created.v1@maintenance', 'published' FROM outbox_events ON CONFLICT DO NOTHING;
 ANALYZE;
 `);
-const migration = readFileSync('backend/migrations/000022_hot_path_indexes.up.sql', 'utf8');
-const report = { database, rows_per_table: 100000, started_at: new Date().toISOString(), unchanged_migration: '000022_hot_path_indexes.up.sql' };
+const report = { database, rows_per_table: 100000, started_at: new Date().toISOString(), unchanged_migration: migrationName };
 const running = asyncSQL(`SET application_name='audit_migration_22'; ${migration}`);
 let migrationDone = false;
 running.done.then(() => { migrationDone = true; });

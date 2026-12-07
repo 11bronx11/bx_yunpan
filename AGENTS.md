@@ -4,7 +4,7 @@ BX YunPan：React 18 + Go（Gin）的私有云盘，带分片上传、秒传、�
 
 ## 先知道这几件事
 
-- **README 有一部分是旧的。** 任务队列在 2026-10-08 从 Asynq 换成了 RabbitMQ，README 的架构图和「Redis/Asynq Worker」等说法没跟上。异步系统使用独立控制 PG + worker 自行计算与提交；2026-11-19 新增可选 v3 直接执行协议，默认配置仍为 v2。v3 代码、迁移、交接及验证边界见根目录 `PG_SIMPLIFICATION_EXECUTION_2026-11-19.md`。Redis 只做缓存与限流，不负责异步选主。`docs/ASYNC_SYSTEM_IMPLEMENTATION_2026-11-16.md` 和 `docs/AI_SYSTEM_IMPLEMENTATION_2026-11-16.md` 保留 v2 兼容链路说明；两个 11-03 文档是更早源码快照。
+- 异步执行使用独立控制 PG、RabbitMQ 和 v3 worker。空库迁移完成后即可启动。2026-11-16 的异步与 AI 施工说明记录旧版本。
 - **`docs/` 默认被 `.gitignore` 忽略**，只有白名单里的文件入库；`artifacts/` 整个忽略。新文档要入库，得在 `.gitignore` 加一行 `!docs/<文件名>`。
 - **仓库里没有 CI 配置**（无 `.github/`），格式化、vet、测试都靠本地跑。
 - 写验证报告的惯例：只写实际执行过的结果。单机 smoke、fake provider、静态检查不写成容量或高可用结论。
@@ -30,6 +30,8 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 集成测试靠环境变量开启，没设就 skip：
 
 - `TEST_POSTGRES_DSN`：专用业务测试库；绝大多数集成用例
+- `TEST_LEGACY_POSTGRES_DSN` 用于旧 Outbox、任务队列、workflow、AI、搜索和交接兼容用例，指向使用旧迁移建到 000039 的专用库。使用迁移建独立 schema 的兼容夹具同时读取 `TEST_LEGACY_MIGRATIONS_DIR` 中的原版 SQL。
+- `TEST_LEGACY_SCHEMA_DIR` 可指向包含原控制、AI 及归档 SQL 的发行版 `backend` 目录，为历史协议用例提供夹具。
 - `TEST_CONTROL_POSTGRES_DSN`：专用独立控制测试库
 - `TEST_AI_POSTGRES_DSN`：专用独立 AI 测试库；`TEST_AI_SPLIT=true` 与真实 parser/etcd/ES/QD 等变量开启新三库链路
 - `TEST_ASYNC_CORE=true` + `TEST_POSTGRES_READONLY_DSN`：开启真实 HTTP/MQ/MinIO 核心冒烟，读角色必须无业务写权限
@@ -40,7 +42,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-迁移文件是 `backend/migrations/NNNNNN_name.{up,down}.sql`（golang-migrate，源码到 000039；控制迁移独立放在 `backend/control-migrations/`，到 000007；AI 迁移在 `backend/ai-migrations/`，到 000013；旧 AI 拆库归档在 `backend/archive-migrations/`）。v3 收缩单独放在 `control-contract-migrations/` 和 `ai-contract-migrations/`，不会随普通 `up` 自动执行。源码版本不代表运行库已经升级：
+初始迁移分为业务库 `backend/migrations`（1–7）、控制库 `backend/control-migrations`（1–3）和 AI 库 `backend/ai-migrations`（1–5）。空库直接执行相应的 `up`。既有业务库 39 和已运行 v3 的控制库 7、AI 库 13 使用 `up` 对齐迁移版本，保留历史表与数据。
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version
@@ -85,7 +87,6 @@ python3 -m unittest parser_worker.test_parsers -v
 ./deploy/local-run.sh migrate up
 ./deploy/local-run.sh migrate control up
 ./deploy/local-run.sh reader-init
-ASYNC_LEGACY_WRITERS_STOPPED=true ./deploy/local-run.sh async-import # 先停旧写者
 ./deploy/local-run.sh api         # 各角色在独立终端运行，详见当前启动说明
 ./deploy/local-frontend.sh        # :3000
 ```
@@ -97,28 +98,19 @@ ASYNC_LEGACY_WRITERS_STOPPED=true ./deploy/local-run.sh async-import # 先停旧
 
 `backend/` 是一个 Go module。`cmd/*` 的入口装配在 `internal/bootstrap`。业务 PG 是唯一业务事实源；独立控制 PG 是唯一任务执行权威。MinIO 保存字节；Redis、Elasticsearch、Qdrant 是可重建的加速层。控制库可以位于独立 PG 实例，测试使用同一实例的两个数据库不等于实例资源隔离。
 
-核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。启用新客户端读缓存时还需 `cache-worker`（只支持已激活 v3），AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。AI 默认是 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
+核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。核心部署同时启动 `cache-worker`，AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。AI 默认是 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
 
 核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control/管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 在线角色只连接独立 AI PG，通过 core RPC 获取权限、对象和短期授权；没有业务 SQL 池。query 仅能读发布视图；AI worker/projector 使用 `AI_COMMIT_DSN` 同时写 staging 和发布。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
 
 ### 异步链路与修改入口
 
-以下 1–8 描述默认 v2 兼容路径。显式设置 `ASYNC_PROTOCOL_VERSION=3` 并完成交接激活后，核心使用 `RunDirectWorker` / `asyncjobs.DirectWorker`，AI 使用 `aisystem.DirectWorker`：领取 → 查稳定领域回执 → 计算并提交领域事务 → `Store.Complete` → ACK。v3 不写控制 results/executions/continuations/deliveries；投递字段在 tasks 内，完成事务登记后继和作业引用；最后一次恢复只能读回执，无法确认时停止为 needs_attention。AI 类型化计算值直接发布，摘要只写专用 ai_summary_nodes，外部投影在写前登记清理线索。
-
-v3 切换必须停旧写者，先处理旧已接纳结果，再用 `async-handover` 和 `ai-direct-admin` 保留预算、摘要节点和消息证据并激活。旧结果或 observers 未核清时工具会拒绝切换/归档。前缀必须与旧队列隔离，数据库连接同时带协议标记；不能只靠队列前缀。历史兼容字段/参数在 v2 尚需运行时保留，实际 `.env` 不自动改为 v3。
-
-1. `outbox.AddTyped` 在事实事务内只追加 `outbox_events`，不写 deliveries，旧 V2/search context 开关不再静默丢弃事实事件。
-2. `asynccontrol.Relay` 用同语句快照的 `xmin` 和 `(event_xid,seq)` 索引读取；inbox、冻结计划、任务/来源、投递意图、位点在控制库同事务接管。不能改回只按自增号推进。
-3. 任务契约与预算在 `asynccontrol/model.go`，订阅在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`；共享载荷在 `asyncprotocol`。新增类型要同步这些入口与领域提交函数。
-4. 控制库管理有限计算、发布、提交预算、总期限和执行租约；生命周期为 pending/running/done/stopped，outcome 保存领域结论。调度器投递与恢复共用 `scheduler` 主租约，只有持有者运行两个独立循环；恢复默认每秒最多处理 100 条，v3 按异常类别轮转扫描。Relay 和维护仍使用各自的模块租约。MQ 拓扑为 `bx.async.v2.work.<queue>` 和 dead；不声明结果队列，不保留 owner 公平、结果分片、全局写许可或 TTL 重试。并发/prefetch 是每消费者限制。
-5. worker 条件领取、续租、保存不可变 checkpoint（保留 token），直接提交领域效果与 receipt，再回报控制库，最后 ACK 工作通知；已接纳结果只恢复提交。预算耗尽后的最后一次恢复只查 receipt，无法证明则保留结果并停止。纯命令使用稳定 receipt 身份，不伪造计算结果。
-6. 领域提交在 upload/objectstore/media 的 `async_commit.go` 或 `async.go`；`asyncjobs.Committer.Apply` 仅组织单任务短事务；`core-command` 由 gc-worker 独立小并发消费，gc-worker 还负责安全位点约束的业务 outbox 留存。事务内不能调用 MinIO。
-7. `storage_operations` 现在保存业务意图/提交结论；旧执行租约与预算只供导入及兼容测试。新启动链不调用旧 dispatcher、taskqueue middleware 或 recovery 巡检。在线业务扫描仅保留 GC 的上传会话到期兜底。
-8. `async-import` 在旧写者全部停止后导入保留事件/操作，继承旧预算、成功及停止结论，逐条持久转移/隔离旧 MQ 消息后 ACK，不 purge。`async-admin inspect` 定位任务，`redo` 校验当前前提并创建留痕子任务；不会重开原停止任务。
-
-v1 控制协议升级用 `async-handover inspect/transfer/activate`：停旧写者、等待旧租约到期，分批保留 checkpoint/预算/快照并逐条转移旧消息后 ACK。数据库 trigger 拒绝旧镜像写入已切换任务；不能用旧镜像或 down migration 回滚。不要对已有 v1 控制库重新跑核心 async-import。
-
-长期输入、结果和执行详情有界维护；终态语义屏障、停止预算和历史未提交结果保留。`internal/workflow` 仍没有接入启动链，不要引入第二个任务权威。`docs/ASYNC_CONTROL_PLANE_DESIGN_2026-11-12.md` 是历史提案，`ASYNC_COORDINATION_SIMPLIFICATION_PLAN_2026-11-19.md` 是 v2 基线；v3 依据根目录 CONTROL_PG / AI_PG 两份 2026-11-19 计划及实际实施记录，11-16 施工书继续作为历史基线。
+1. `outbox.AddTyped` 在事实事务内写 `outbox_events`。`asynccontrol.Relay` 用同语句快照的 `xmin` 和 `(event_xid, seq)` 索引读取。inbox、任务、来源及读取位点在控制库同事务接管。
+2. 任务契约和预算在 `asynccontrol/model.go`，核心订阅在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`，共享载荷在 `asyncprotocol`。新增类型还要同步领域提交函数。
+3. 控制库在 `tasks` 内保存投递状态、计算预算、总期限和执行租约。调度器共用 `scheduler` 主租约并分开运行投递和恢复。MQ 的工作通知使用 `bx.async.v3.work.<queue>`，发到 worker 的并发和 prefetch 按消费者限制。
+4. worker 领取后查稳定领域回执。查不到时计算并提交领域事务。查到回执或首次提交之后，调用 `Store.Complete` 登记结论、后继和作业引用，再 ACK。最后一次只读恢复无法确认提交时停止为 `needs_attention`。
+5. 核心提交入口在 upload/objectstore/media 的 `async_commit.go` 或 `async.go`。AI 在本地事务发布类型化计算值和回执。事务内的对象存储和外部搜索请求由 worker 在领域事务外执行。
+6. gc-worker 的命令消费者负责核心命令，后台循环提供上传到期扫描和业务 outbox 留存。业务 `storage_operations` 保存意图与提交结论。控制库维护限制历史明细体量，保留终态屏障和预算。
+7. `async-admin inspect` 定位任务。`redo` 校验当前前提并创建留痕子任务。领域回执与已有停止结论持续保留。
 
 ### 上传与对象模型
 
@@ -134,12 +126,12 @@ v1 控制协议升级用 `async-handover inspect/transfer/activate`：停旧写�
 
 - API 的 `aigateway` 走 ai/v2 gRPC + etcd resolver；`core-internal` 提供带服务身份和 scope/processing grant 的 core/v1 RPC。AI 无业务 SQL、跨库 JOIN 或业务作业写连接。
 - `AI_ENABLED=false` 时内容搜索/问答/重建返回 503，core 文件名搜索仍可用。文本准备不要求模型；`AI_VECTORS_ENABLED`、`AI_SUMMARY_ENABLED`、`AI_ASK_ENABLED` 各自开关。
-- 控制 effect target 分 core / AI；staging 只有经控制接纳、AI worker 本地发布并写 receipt 才可见，控制确认和冻结后继释放在同一事务。
+- 控制 effect target 分 core / AI；AI worker 在 AI 库发布成果并写回执，控制确认时在同一事务登记后继。
 - `aisystem/planner.go`、`compute.go`、`publish.go`、`projection.go`、`query.go` 分别负责计划、计算、发布、独立 ES/QD 投影、检索问答。source、text、vectors、summary 的 desired seq 和 active pointer 分开，失败快照不能覆盖新成功。
 - 独立父子片由 `ai/rag/parent_child.go` 生成，子文本不要求向量。全文请求不调用模型；semantic 需要兼容 query embedding，hybrid 可文本降级。外部投影读必须有 AI PG active/coverage 证明，失败回退 PG。
 - scope 先由 core 校验、分页后参与召回；reranker/模型之前及返回证据前回验。最多 50 个指定文件，不设每文件最多两片；引用含 source/content/parent/child 版本。普通 RAG 不代表全文穷尽分析。
 - `parser-svc` 拉起 Python `parser_worker.server`；保留文本、PDF、DOCX、CSV、XLSX 等现有能力，不宣称 PPTX、旧 DOC/PPT 或 OCR 已完整支持。图片缩略图仍走原 media 链。
-- 业务 36 只建立切换标记，不自动移动旧表。`ai-upgrade.sh prepare/verify/archive` 提供保留数据的分批交接、重建和独立归档；旧 computed 无证明时隔离，不丢结果重算，不重跑核心 async-import，不 purge。归档 down 恢复旧表/FK，不反向转换新 AI 数据。
+- `ai-upgrade.sh prepare/verify` 用于已有旧 AI 数据的业务库，分批交接和重建。旧 computed 无证明时隔离，保留结果、预算和消息证据。新业务库直接初始化。
 - AI staging、退休版本及未接纳外部物理输出按安全宽限清理；active、未提交结果、墓碑和 receipt 保留。维护任务只由控制库调度。
 
 ### 缓存与锁
@@ -147,7 +139,7 @@ v1 控制协议升级用 `async-handover inspect/transfer/activate`：停旧写�
 - drive 使用客户端内存 + IndexedDB 保存稳定页面，普通目录不再使用服务端 JSONStore/L1 列表缓存。新协议 `X-Client-Cache-Protocol: 1` 的可信 Redis 命中可直接 304，不查业务 SQL 或调用 AI。版本/内容只在需取新内容时从同一 PG repeatable-read 快照获得；分页游标绑定账号、scope、epoch、revision、query。目录直接子项版本不递归传播祖先；tree、shares、media、AI 独立校验。
 - 所有 writer 必须在领域事务末端通过 `readversions.Transaction` / `Mark` 统一排序推进受影响 scope，同时写 Outbox；HTTP `mutation` 协调器把 owner+Key 幂等回执纳入同一事务。分享创建回执 AEAD 加密，轮换时通过 `MUTATION_RECEIPT_PREVIOUS_SECRETS` 保留未过期回执解密能力；payload 到期后仍保留 Key 屏障。上传只在实际 entry 最终提交时返回持久目录 revision+epoch。
 - Redis Lua 只单调投影已提交版本，不分配版本。冷回填必须先拿 nonce；可信截止固定，重复/旧事件不续期。API 的后台控制租约到期停止 304，Redis 故障走有预算的 PG 回源，满额503。`cache-worker` 在 SQL 事务外访问 Redis，再到各源域写独立回执；任务权威、预算与最后只读恢复仍在控制 PG。AI Outbox 清理由其独立安全位点约束。
-- `CLIENT_CACHE_ENABLED` 和各源域 `cache_domains.conditional_enabled` 分开控制；新增迁移默认不开304。先迁移、运行 `cache-reader-init`、审计所有 writer/回填和 v3，再用 `cache-domain-admin {core|ai} enable` 激活。故障回退用 disable，失信换代用 rotate，工具等旧租约退出且不清 Redis，不降级 writer 或删除版本/回执。详见根目录 `CLIENT_CACHE_REDIS_ETAG_EXECUTION_2026-11-21.md`。
+- `CLIENT_CACHE_ENABLED` 和各源域 `cache_domains.conditional_enabled` 分开控制；新增迁移默认不开304。先迁移、运行 `cache-reader-init`、审计所有 writer 和回填，再用 `cache-domain-admin {core|ai} enable` 激活。故障回退用 disable，失信换代用 rotate，工具等旧租约退出且不清 Redis，不降级 writer 或删除版本/回执。详见根目录 `CLIENT_CACHE_REDIS_ETAG_EXECUTION_2026-11-21.md`。
 - 原 owner content/ACL epoch 仍供 core/AI 授权使用，不能随旧 drive 读缓存删除。权限、配额、对象引用、新签发访问能力始终核对事实；公开分享下载仍经每次授权的代理。embedding 等独立缓存保留。
 - 事务内互斥用 PG advisory lock（`platform/dblock`）。新异步模块/扫描租约位于控制 PG；Redis 不参与异步执行权威。配额热行是 `user_quota_usage.occupied_bytes`，身份行不再承接日常占用更新。
 

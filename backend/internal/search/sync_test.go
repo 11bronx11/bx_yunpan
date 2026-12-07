@@ -49,7 +49,7 @@ func (*generationIndex) Health(context.Context) error { return nil }
 
 func projectionTransaction(t *testing.T, check func(*gorm.DB)) {
 	t.Helper()
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	tx := db.Begin()
 	if tx.Error != nil {
 		t.Fatal(tx.Error)

@@ -45,7 +45,7 @@ func TestDirectoryReadsObserveBackgroundPublicationWithoutInvalidatingOtherDirec
 }
 
 func TestReadsAreIndependentOfLegacyAIStatus(t *testing.T) {
-	f := newMoveFixture(t)
+	f := moveFixtureAt(t, "TEST_LEGACY_POSTGRES_DSN")
 	ctx := context.Background()
 	reader := NewService(f.db)
 	for _, want := range []string{"", "processing", "indexed", "processing", "failed", ""} {

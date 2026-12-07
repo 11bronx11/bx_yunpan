@@ -169,7 +169,7 @@ def main():
                ASYNC_CONTROL_MAX_OPEN_CONNS="3", ASYNC_CONTROL_MAX_IDLE_CONNS="1", ASYNC_CONTROL_CRITICAL_CONNS="1",
                ASYNC_LEASE="3s", ASYNC_POLL_MIN="100ms", ASYNC_POLL_MAX="300ms", ASYNC_RETRY_BASE="100ms", ASYNC_RETRY_CAP="1s",
                OBJECT_GC_DELAY="1s", ASYNC_GC_SCAN_INTERVAL="2s", GOMAXPROCS="2",
-               ASYNC_LEGACY_WRITERS_STOPPED="true", LOG_LEVEL="info", APP_ENV="development")
+               LOG_LEVEL="info", APP_ENV="development")
     checks.write_json(output / "private-env.json", {k: v for k, v in env.items() if k in set(env) - set(os.environ) or k in ("GOMAXPROCS",)})
     checks.write_json(output / "inventory.json", {"business": business, "control": control, "bucket": bucket,
                       "broker_prefix": env["ASYNC_BROKER_PREFIX"], "api_ports": api_ports, "web_port": web_port,
@@ -204,10 +204,10 @@ def main():
         for label, args_ in [("business-up", ["up"]), ("business-up-again", ["up"]),
                              ("control-up", ["control", "up"]), ("control-up-again", ["control", "up"])]:
             command(label, [str(binaries / "migrate"), *args_])
-        assert bsql("SELECT version,dirty FROM schema_migrations") == "36|f"
-        assert csql("SELECT version,dirty FROM schema_migrations") == "5|f"
+        assert bsql("SELECT version,dirty FROM schema_migrations") == "7|f"
+        assert csql("SELECT version,dirty FROM schema_migrations") == "3|f"
         bsql(f'GRANT CONNECT ON DATABASE "{business}" TO "{reader}"; GRANT USAGE ON SCHEMA public TO "{reader}"; GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{reader}"; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO "{reader}";')
-        command("empty-import", [str(binaries / "async-import")])
+        assert csql("SELECT value FROM control_settings WHERE key='coordination_protocol'") == "v3"
         passed("MG-01-empty-and-idempotent-dual-migrations")
         for i, api_port in enumerate(api_ports):
             start("api", "api-" + str(i), HTTP_ADDR=f"127.0.0.1:{api_port}", ASYNC_CONTROL_DSN="", RABBITMQ_URL="amqp://127.0.0.1:1/")
@@ -357,15 +357,12 @@ COMMIT;""")
         (output / "business-reconcile.txt").write_text(snapshot + "\n")
         assert "quota_mismatches|0" in snapshot and "reference_mismatches|0" in snapshot and "bad_completed_sessions|0" in snapshot, snapshot
         passed("INV-06-07-08-single-snapshot-reconciliation", snapshot=snapshot)
-        tasks = json.loads(csql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT t.id,t.kind,t.effect_target,t.semantic_key,t.state,t.outcome,t.input_digest,t.result_id,COALESCE(r.result_digest,t.input_digest) AS result_digest FROM tasks t LEFT JOIN results r ON r.id=t.result_id) x"))
-        receipts = json.loads(bsql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT semantic_key,input_digest,result_digest,result_id,outcome FROM async_commit_receipts) x"))
-        for task in tasks:
-            if task["kind"] in {"upload.expire", "object.authorize_delete", "failure.converge", "ai.job.finish"} and task["result_id"] is None:
-                task["result_id"] = str(uuid.uuid5(uuid.UUID(task["id"]), "command-v2"))
+        tasks = json.loads(csql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT id,kind,effect_target,semantic_key,state,outcome,input_digest FROM tasks) x"))
+        receipts = json.loads(bsql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT task_id,semantic_key,input_digest,protocol_version,outcome FROM async_commit_receipts) x"))
         by_task, by_receipt = {t["semantic_key"]: t for t in tasks}, {r["semantic_key"]: r for r in receipts}
         for receipt in receipts:
             task = by_task[receipt["semantic_key"]]
-            assert all(task[key] == receipt[key] for key in ("input_digest", "result_digest", "result_id"))
+            assert receipt["task_id"] == task["id"] and receipt["protocol_version"] == 3 and receipt["input_digest"] == task["input_digest"]
             assert task["state"] == "done" and task["outcome"] == receipt["outcome"]
         terminal = {"done"}
         assert all(t["semantic_key"] in by_receipt for t in tasks if t["state"] in terminal and t["effect_target"] == "core")

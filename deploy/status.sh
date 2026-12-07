@@ -102,9 +102,7 @@ curl -fsS -o /dev/null -w "web -> storage: HTTP %{http_code}\n" "http://${probe_
 "$deploy_dir/config-check.sh"
 
 # Probe the role metrics endpoints when the distributed profile is active.
-core_roles=(async-control object-worker media-worker gc-worker upload-worker)
-async_protocol_version=$(awk -F= '$1 == "ASYNC_PROTOCOL_VERSION" {print $2}' "$env_file" | tail -1)
-if [[ ${async_protocol_version:-2} == 3 ]]; then core_roles+=(cache-worker); fi
+core_roles=(async-control object-worker media-worker gc-worker upload-worker cache-worker)
 for role in "${core_roles[@]}"; do
   mapfile -t role_ids < <("${compose[@]}" ps -q "$role")
   if ((${#role_ids[@]} == 0)); then echo "$role: no running containers" >&2; api_failures=$((api_failures+1)); fi

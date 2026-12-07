@@ -195,14 +195,14 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 	}
 	controlCfg := cfg
 	controlCfg.Postgres.MaxOpenConns = cfg.Async.ControlMaxOpen
-	ctrl, ctrlSQL, err := dependencies.OpenRoleDB(ctx, controlCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, cfg.Async.ProtocolVersion), false)
+	ctrl, ctrlSQL, err := dependencies.OpenRoleDB(ctx, controlCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, 3), false)
 	if err != nil {
 		return err
 	}
 	defer ctrlSQL.Close()
 	criticalCfg := cfg
 	criticalCfg.Postgres.MaxOpenConns = cfg.Async.CriticalMaxOpen
-	critical, criticalSQL, err := dependencies.OpenRoleDB(ctx, criticalCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, cfg.Async.ProtocolVersion), false)
+	critical, criticalSQL, err := dependencies.OpenRoleDB(ctx, criticalCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, 3), false)
 	if err != nil {
 		return err
 	}
@@ -210,7 +210,6 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 	store := asyncStore(&dependencies.AsyncSet{Control: ctrl, Critical: critical}, cfg)
 	aisystem.Register(store.Registry)
 	planner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile()}
-	store.PlanContinuations = planner.Continuations
 	store.PlanCompleted = planner.Completed
 	store.PlanFailure = planner.Failure
 	store.Observe = planner.Observe
@@ -254,15 +253,9 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 		return fmt.Errorf("unknown AI role %s", role)
 	}
 	publisher := &aisystem.Publisher{DB: db, Control: store}
-	apply := func(c context.Context, t asynccontrol.Task, r asynccontrol.Result) (string, *time.Time, error) {
-		outcome, err := publisher.Publish(c, t, r)
-		return outcome, nil, err
-	}
+	direct := &aisystem.DirectWorker{Computer: computer, Publisher: publisher}
 	worker := func(c context.Context, q string, n int) error {
-		if store.ProtocolVersion == 3 {
-			return store.RunDirectWorker(c, broker, q, n, &aisystem.DirectWorker{Computer: computer, Publisher: publisher}, aisystem.IsPermanentComputeError, logger)
-		}
-		return store.RunWorker(c, broker, q, n, computer.Compute, aisystem.IsPermanentComputeError, logger, apply)
+		return store.RunDirectWorker(c, broker, q, n, direct, aisystem.IsPermanentComputeError, logger)
 	}
 	if role == "ai-content-worker" {
 		return runAsyncGroup(ctx, func(c context.Context) error { return worker(c, queue, cfg.Async.Concurrency) }, func(c context.Context) error { return worker(c, "ai-maintenance", 1) })

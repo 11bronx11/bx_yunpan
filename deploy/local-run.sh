@@ -5,9 +5,9 @@ deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=$(cd -- "$deploy_dir/.." && pwd)
 
 case "${1:-}" in
-  api|cache-worker|worker|aisvc|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|async-handover|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
+  api|cache-worker|worker|aisvc|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
   *)
-    echo "Usage: ./deploy/local-run.sh {api|cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|ai-direct-admin|parser-svc|async-import|async-admin|async-handover|reader-init|ai-reader-init|migrate} [args...]" >&2
+    echo "Usage: ./deploy/local-run.sh {api|cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-import|async-admin|reader-init|ai-reader-init|migrate} [args...]" >&2
     exit 2
     ;;
 esac
@@ -15,7 +15,6 @@ esac
 # shellcheck disable=SC1091
 task_metrics_addr=${WORKER_METRICS_ADDR:-}
 source "$deploy_dir/local-env.sh"
-if [[ ${ASYNC_BROKER_PREFIX:-bx.async.v1} == bx.async.v1 ]]; then export ASYNC_BROKER_PREFIX=bx.async.v2; fi
 if [[ "$target" == cache-domain-admin ]]; then exec python3 "$deploy_dir/cache-domain-admin.py" "$@"; fi
 if [[ "$target" == cache-reader-init ]]; then exec python3 "$deploy_dir/cache-access-init.py"; fi
 if [[ "$target" == ai-reader-init ]]; then

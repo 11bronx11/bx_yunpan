@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	corepb "github.com/11bronx11/bx_yunpan/backend/internal/core/pb"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/serviceauth"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/11bronx11/bx_yunpan/backend/internal/textsearch"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -263,7 +265,7 @@ func TestSelectedRAGReservesFilesAndDeduplicatesParentsWithinBudget(t *testing.T
 func TestHeadingMigrationPreservesSourceAndRebuildsIndex(t *testing.T) {
 	db, _, _, in, _ := readyRetrievalBlocks(t, []rag.Section{{Text: "每次保留三份。", HeadingPath: "数据库备份"}})
 	for _, direction := range []string{"down", "up"} {
-		sql, err := os.ReadFile("../../ai-migrations/000009_heading_context." + direction + ".sql")
+		sql, err := os.ReadFile(filepath.Join(testdb.LegacyMigrations(t, "ai-migrations"), "000009_heading_context."+direction+".sql"))
 		if err != nil {
 			t.Fatal(err)
 		}

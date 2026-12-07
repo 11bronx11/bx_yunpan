@@ -17,7 +17,6 @@ import (
 )
 
 func TestAISplitDirectScaleRealDependencies(t *testing.T) {
-	t.Setenv("TEST_AI_PROTOCOL_VERSION", "3")
 	t.Setenv("TEST_AI_SCALE", "true")
 	t.Setenv("TEST_AI_ONLINE", "true")
 	TestAISplitRealDependencies(t)

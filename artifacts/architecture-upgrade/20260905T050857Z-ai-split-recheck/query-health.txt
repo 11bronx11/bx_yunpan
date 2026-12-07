@@ -1,3 +1,0 @@
-grpc_health=SERVING
-metrics=ok
-query_exit=124

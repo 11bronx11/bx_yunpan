@@ -481,9 +481,6 @@ func LoadForRole(role string) (Config, error) {
 }
 
 func (c Config) Validate() error {
-	if c.ReadCache.Enabled && c.Async.ProtocolVersion != 3 {
-		return errors.New("CLIENT_CACHE_ENABLED requires v3; activate control handover before conditional reads")
-	}
 	if c.Role == "api" && c.ReadCache.Enabled && c.ReadCache.FallbackConcurrency >= c.Postgres.MaxOpenConns {
 		return errors.New("read cache fallback concurrency must reserve business write connections")
 	}

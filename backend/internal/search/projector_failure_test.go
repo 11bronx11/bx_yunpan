@@ -221,9 +221,9 @@ func TestProjectorConcurrentDuplicateDeliveryIsIdempotent(t *testing.T) {
 
 func testPostgresDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	return dsn
 }

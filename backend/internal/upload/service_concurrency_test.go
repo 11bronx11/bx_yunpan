@@ -147,7 +147,11 @@ type concurrencyFixture struct {
 
 func newConcurrencyFixture(t *testing.T) concurrencyFixture {
 	t.Helper()
-	db := testdb.Business(t)
+	return concurrencyFixtureWithDB(t, testdb.Business(t))
+}
+
+func concurrencyFixtureWithDB(t *testing.T, db *gorm.DB) concurrencyFixture {
+	t.Helper()
 	userID := uuid.New()
 	username := "upload-concurrency-" + userID.String()
 	if err := db.Create(&identity.User{ID: userID, Username: username, UsernameNormalized: username, PasswordHash: "test", Status: identity.UserStatusActive, QuotaBytes: 10 * 1024 * 1024 * 1024}).Error; err != nil {
@@ -435,15 +439,14 @@ func TestConcurrentExpiryScansReleaseQuotaAndEnqueueAbortOnce(t *testing.T) {
 	if calls := fixture.storage.abortCount(); calls != 0 {
 		t.Fatalf("maintenance scan executed %d provider aborts, want 0", calls)
 	}
-	var deliveries int64
-	if err := fixture.db.Table("outbox_deliveries d").
-		Joins("JOIN outbox_events e ON e.id = d.event_id").
+	var events int64
+	if err := fixture.db.Table("outbox_events e").
 		Joins("JOIN storage_operations op ON op.id = e.aggregate_id").
-		Where("op.upload_session_id = ? AND d.destination = ?", session.ID, outbox.TaskUploadOperationRecoverV1+"@upload").Count(&deliveries).Error; err != nil {
+		Where("op.upload_session_id = ? AND op.operation_type = ?", session.ID, storageops.MultipartAbort).Count(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if deliveries != 0 {
-		t.Fatalf("business writer created legacy deliveries: %d", deliveries)
+	if events != 1 {
+		t.Fatalf("multipart abort events = %d, want 1", events)
 	}
 	var user identity.User
 	if err := quotaTestUser(fixture.db, &user, fixture.userID).Error; err != nil || user.ReservedBytes != 0 {

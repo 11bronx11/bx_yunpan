@@ -28,15 +28,9 @@ SELECT md5('hc-op-' || i)::uuid, 'multipart.create', 'hc-' || i,
     now() - interval '1 minute', CASE WHEN i > 100 AND i <= 200 THEN now() - interval '1 second' END
 FROM generate_series(1, 50000) AS i;
 
-INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, event_version, payload, status)
+INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, event_version, payload, event_xid)
 SELECT md5('hc-event-' || i)::uuid, 'upload_session', md5('hc-upload-' || i)::uuid,
-    'object.verify_requested.v1', 1, '{}', 'published'
-FROM generate_series(1, 50000) AS i;
-INSERT INTO outbox_deliveries (event_id, transport, destination, status, available_at, lease_until, lease_token)
-SELECT md5('hc-event-' || i)::uuid, 'rabbitmq', 'object.verify.v1@object',
-    CASE WHEN i <= 100 THEN 'pending' WHEN i <= 200 THEN 'sending' ELSE 'published' END,
-    now() - interval '1 minute', CASE WHEN i > 100 AND i <= 200 THEN now() - interval '1 second' END,
-    CASE WHEN i > 100 AND i <= 200 THEN gen_random_uuid() END
+    'object.verify_requested.v1', 1, '{}', '2'::xid8
 FROM generate_series(1, 50000) AS i;
 
 INSERT INTO file_objects (id, sha256, size_bytes, mime_type, bucket, object_key, status, reference_count, updated_at)
@@ -56,7 +50,7 @@ FROM generate_series(1, 50000) AS i;
 
 ANALYZE upload_sessions;
 ANALYZE storage_operations;
-ANALYZE outbox_deliveries;
+ANALYZE outbox_events;
 ANALYZE file_entries;
 ANALYZE file_objects;
 ANALYZE async_tasks;
@@ -88,11 +82,11 @@ SELECT 'storage expired leases (diagnostic predicate)' AS probe;
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT * FROM storage_operations WHERE state = 'running' AND lease_until <= now() ORDER BY lease_until LIMIT 100;
 
-SELECT 'outbox claim (application predicate)' AS probe;
+SELECT 'outbox relay read (application predicate)' AS probe;
 EXPLAIN (ANALYZE, BUFFERS)
-SELECT * FROM outbox_deliveries WHERE transport = 'rabbitmq'
-AND ((status IN ('pending','failed') AND available_at <= now()) OR (status = 'sending' AND lease_until <= now()))
-ORDER BY available_at, event_id LIMIT 20 FOR UPDATE SKIP LOCKED;
+SELECT id, aggregate_id, event_type, payload, trace_context, event_xid::text, seq, created_at, aggregate_version
+FROM outbox_events WHERE event_xid < pg_snapshot_xmin(pg_current_snapshot())
+AND (event_xid, seq) > ('2'::xid8, 0) ORDER BY event_xid, seq LIMIT 100;
 
 SELECT 'filename search with owner filter' AS probe;
 EXPLAIN (ANALYZE, BUFFERS)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,20 +12,15 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai/rag"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 func directDatabases(t *testing.T) (*gorm.DB, *asynccontrol.Store) {
 	t.Helper()
-	db, s := databases(t)
+	db, s := schemaDatabases(t, "../..", "v3")
 	s.ProtocolVersion = 3
-	if e := s.DB.Exec("SET bx.coordination_protocol='v3';UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; e != nil {
-		t.Fatal(e)
-	}
-	if e := db.Exec("SET bx.ai_protocol='v3'").Error; e != nil {
-		t.Fatal(e)
-	}
 	s.PlanCompleted = (&Planner{}).Completed
 	return db, s
 }
@@ -69,7 +65,7 @@ func TestDirectTransfersLegacySummaryNodeWithoutModelReplay(t *testing.T) {
 	if e := db.Create(&unknown).Error; e != nil {
 		t.Fatal(e)
 	}
-	contract, e := os.ReadFile("../../ai-contract-migrations/000001_archive_artifacts.up.sql")
+	contract, e := os.ReadFile(filepath.Join(testdb.LegacyMigrations(t, "ai-contract-migrations"), "000001_archive_artifacts.up.sql"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -78,31 +74,19 @@ func TestDirectTransfersLegacySummaryNodeWithoutModelReplay(t *testing.T) {
 	}
 }
 
-func TestDirectAIContractAndSummaryNodeReuse(t *testing.T) {
+func TestDirectAISchemaAndSummaryNodeReuse(t *testing.T) {
 	db, s := directDatabases(t)
 	ctx := context.Background()
 	p := &Publisher{DB: db, Control: s}
 	in := testInput()
 	applyDirectIntent(t, p, in)
-	contract, e := os.ReadFile("../../ai-contract-migrations/000001_archive_artifacts.up.sql")
-	if e != nil {
-		t.Fatal(e)
-	}
-	m := &DirectMigrator{DB: db, Control: s}
-	if e = m.Archive(ctx, string(contract)); e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { db.Exec("DROP SCHEMA ai_v2_archive CASCADE") })
-	if _, _, e = m.TransferNodes(ctx); e != nil {
-		t.Fatal("contracted restart summary transfer", e)
-	}
 	var count int64
-	if e = db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 19 {
-		t.Fatal("contracted table count", count, e)
+	if e := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 19 {
+		t.Fatal("AI table count", count, e)
 	}
 	task := directTask("ai.source.prepare", in)
 	in.SourceID = uuid.New()
-	if _, e = p.ApplyDirect(ctx, task, &ComputedValue{OutputID: in.SourceID, Value: sourceData{Parsed: ai.ParseResult{Sections: []ai.Section{{Text: "after contract", Kind: "paragraph"}}}, Coverage: "complete"}, RowCount: 1, Coverage: "complete"}); e != nil {
+	if _, e := p.ApplyDirect(ctx, task, &ComputedValue{OutputID: in.SourceID, Value: sourceData{Parsed: ai.ParseResult{Sections: []ai.Section{{Text: "summary source", Kind: "paragraph"}}}, Coverage: "complete"}, RowCount: 1, Coverage: "complete"}); e != nil {
 		t.Fatal(e)
 	}
 	probe := &checkpointProbe{}
@@ -110,14 +94,14 @@ func TestDirectAIContractAndSummaryNodeReuse(t *testing.T) {
 	task = directTask("ai.summary.generate", in)
 	for n := 0; n < 2; n++ {
 		task.Generation++
-		if _, _, e = c.summarizeTask(ctx, []string{"after contract"}, task, in); e != nil {
+		if _, _, e := c.summarizeTask(ctx, []string{"summary source"}, task, in); e != nil {
 			t.Fatal(e)
 		}
 	}
 	if probe.calls != 1 {
 		t.Fatal("summary retry repeated provider call", probe.calls)
 	}
-	if _, e = p.ApplyDirect(ctx, directTask("ai.artifact.gc", in), &ComputedValue{OutputID: uuid.New(), RowCount: 1}); e != nil {
+	if _, e := p.ApplyDirect(ctx, directTask("ai.artifact.gc", in), &ComputedValue{OutputID: uuid.New(), RowCount: 1}); e != nil {
 		t.Fatal("GC still depends on artifacts", e)
 	}
 }

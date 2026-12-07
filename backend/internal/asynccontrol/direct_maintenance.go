@@ -7,13 +7,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func (s *Store) RecoverLegacyOutputs(ctx context.Context, limit int, safety time.Duration) error {
-	if s.ProtocolVersion == 3 {
-		return nil
-	} // v3 handover must take over every old output first.
-	return s.RecoverOutputs(ctx, limit, safety)
-}
-
 func (s *Store) maintainDirect(ctx context.Context, limit int, retention time.Duration) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Exec(`UPDATE tasks SET input='{"archived":true}'::jsonb,trace='{}'::jsonb WHERE id IN (

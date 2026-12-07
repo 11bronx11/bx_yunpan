@@ -93,11 +93,7 @@ func TestDomainEventsAreSavedRegardlessOfLegacyFlag(t *testing.T) {
 }
 
 func TestLegacyRelayBridgePreservesPublishedStateAndAddsExplicitRoutes(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
-	}
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	var err error
 	pendingID, publishedID := uuid.New(), uuid.New()
 	rollback := errors.New("compatibility probe rollback")

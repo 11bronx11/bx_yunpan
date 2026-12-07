@@ -17,10 +17,41 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 )
 
-func TestLegacyImportPreservesFanoutBudgetsAndConclusions(t *testing.T) {
+func TestImportAndControlStartupWithoutLegacyDeliveries(t *testing.T) {
 	ctx := context.Background()
 	biz := testdb.Business(t)
-	s := asynccontrol.New(testdb.Control(t))
+	obj := objectstore.Object{ID: uuid.New(), SHA256: fmt.Sprintf("%064d", 1), SizeBytes: 12, MimeType: "image/png", Bucket: "test", ObjectKey: "objects/test", Status: "ready", ReferenceCount: 1, Version: 1}
+	if err := biz.Create(&obj).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.Add(biz, "object", obj.ID, outbox.EventObjectReady, map[string]any{"object_id": obj.ID}); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("startup", func(t *testing.T) {
+		store := asynccontrol.New(testdb.LegacyControl(t))
+		if err := CheckImport(ctx, biz, store); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("manual import", func(t *testing.T) {
+		store := asynccontrol.New(testdb.LegacyControl(t))
+		if err := ImportLegacy(ctx, biz, store, &Planner{Read: biz}, "import-test"); err != nil {
+			t.Fatal(err)
+		}
+		var task asynccontrol.Task
+		if err := store.DB.Where("kind = ?", "thumbnail").Take(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		if task.Attempts != 0 || task.Dispatches != 0 {
+			t.Fatalf("new task has consumed budget: attempts=%d dispatches=%d", task.Attempts, task.Dispatches)
+		}
+	})
+}
+
+func TestLegacyImportPreservesFanoutBudgetsAndConclusions(t *testing.T) {
+	ctx := context.Background()
+	biz := testdb.LegacyBusiness(t)
+	s := asynccontrol.New(testdb.LegacyControl(t))
 	obj := objectstore.Object{ID: uuid.New(), SHA256: fmt.Sprintf("%064d", 1), SizeBytes: 12, MimeType: "image/png", Bucket: "test", ObjectKey: "objects/test", Status: "ready", ReferenceCount: 1, Version: 1}
 	if err := biz.Create(&obj).Error; err != nil {
 		t.Fatal(err)

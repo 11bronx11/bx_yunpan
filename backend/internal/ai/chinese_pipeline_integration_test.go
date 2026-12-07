@@ -32,9 +32,9 @@ import (
 // Search service against PG and ES. ES fallback is disabled so PG cannot mask
 // an incompatible external index/query representation.
 func TestChineseParserToSearchPipeline(t *testing.T) {
-	dsn, endpoint := os.Getenv("TEST_POSTGRES_DSN"), os.Getenv("TEST_SEARCH_ES_ENDPOINT")
+	dsn, endpoint := os.Getenv("TEST_LEGACY_POSTGRES_DSN"), os.Getenv("TEST_SEARCH_ES_ENDPOINT")
 	if dsn == "" || endpoint == "" || os.Getenv("TEST_CHINESE_PARSER_WORKER") != "1" {
-		t.Skip("TEST_POSTGRES_DSN, TEST_SEARCH_ES_ENDPOINT and TEST_CHINESE_PARSER_WORKER=1 are required")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN, TEST_SEARCH_ES_ENDPOINT and TEST_CHINESE_PARSER_WORKER=1 are required")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {

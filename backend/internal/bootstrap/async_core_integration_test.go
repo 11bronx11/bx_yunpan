@@ -29,7 +29,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asyncjobs"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 )
@@ -40,11 +39,6 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	if os.Getenv("TEST_ASYNC_CORE") != "true" {
 		t.Skip("TEST_ASYNC_CORE enables dedicated end-to-end resources")
 	}
-	protocol := "2"
-	if os.Getenv("TEST_ASYNC_PROTOCOL_VERSION") == "3" {
-		protocol = "3"
-	}
-	t.Setenv("ASYNC_PROTOCOL_VERSION", protocol)
 	for _, key := range []string{"TEST_POSTGRES_DSN", "TEST_CONTROL_POSTGRES_DSN", "TEST_POSTGRES_READONLY_DSN", "TEST_RABBITMQ_URL", "TEST_MINIO_ENDPOINT", "TEST_MINIO_ACCESS_KEY", "TEST_MINIO_SECRET_KEY"} {
 		if os.Getenv(key) == "" {
 			t.Fatalf("missing %s", key)
@@ -69,7 +63,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("search_path", schema+",public")
-		q.Set("options", "-c bx.coordination_protocol=v"+protocol)
+		q.Set("options", "-c bx.coordination_protocol=v3")
 		u.RawQuery = q.Encode()
 		t.Setenv(key, u.String())
 		scoped, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
@@ -85,11 +79,6 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 				b, _ := os.ReadFile(p)
 				if err := scoped.Exec(string(b)).Error; err != nil {
 					t.Fatal(err)
-				}
-			}
-			if protocol == "3" {
-				if e := scoped.Exec("UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; e != nil {
-					t.Fatal(e)
 				}
 			}
 		} else {
@@ -115,7 +104,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 			}
 			rq := ru.Query()
 			rq.Set("search_path", schema+",public")
-			q.Set("options", "-c bx.coordination_protocol=v"+protocol)
+			rq.Set("options", "-c bx.coordination_protocol=v3")
 			ru.RawQuery = rq.Encode()
 			t.Setenv("TEST_POSTGRES_READONLY_DSN", ru.String())
 			reader := ru.User.Username()
@@ -185,15 +174,6 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		return db
 	}
 	business, control := open(os.Getenv("TEST_POSTGRES_DSN")), open(os.Getenv("TEST_CONTROL_POSTGRES_DSN"))
-	s := asynccontrol.New(control)
-	if protocol == "3" {
-		s.ProtocolVersion = 3
-	}
-	s.RetryBase = 100 * time.Millisecond
-	s.RetryCap = time.Second
-	if err := asyncjobs.CheckImport(ctx, business, s); err != nil {
-		t.Fatal(err)
-	}
 	var wg sync.WaitGroup
 	logs := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	start := func(role string, fn func(context.Context, config.Config, *slog.Logger) error) {
@@ -424,21 +404,16 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		_ = control.Table("tasks").Where("semantic_key=?", expiryKey).Count(&count).Error
 		return count == 1
 	})
-	expirySQL := "WITH changed AS (UPDATE tasks SET not_before=clock_timestamp() WHERE semantic_key=? RETURNING id) UPDATE task_deliveries SET not_before=clock_timestamp() WHERE task_id IN (SELECT id FROM changed)"
-	if protocol == "3" {
-		expirySQL = "UPDATE tasks SET not_before=clock_timestamp(),dispatch_not_before=clock_timestamp() WHERE semantic_key=?"
-	}
+	expirySQL := "UPDATE tasks SET not_before=clock_timestamp(),dispatch_not_before=clock_timestamp() WHERE semantic_key=?"
 	if err := control.Exec(expirySQL, expiryKey).Error; err != nil {
 		t.Fatal(err)
 	}
 	await("early expiry rescheduled", func() bool {
-		var generation int64
-		column := "commit_attempts"
-		if protocol == "3" {
-			column = "attempts"
-		}
-		_ = control.Table("tasks").Select(column).Where("semantic_key=?", expiryKey).Scan(&generation).Error
-		return generation > 0
+		var count int64
+		_ = control.Table("tasks").
+			Where("semantic_key=? AND state='pending' AND dispatch_generation>1 AND not_before>clock_timestamp()", expiryKey).
+			Count(&count).Error
+		return count == 1
 	})
 	if err := business.Exec("UPDATE upload_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=?", expired).Error; err != nil {
 		t.Fatal(err)
@@ -469,9 +444,4 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	t.Log("share import/reference/quota, hash mismatch, cancellation, expiry/rescheduling and authorized shared-object GC passed")
 	runMultipartRequestChecks(t, ctx, otherRoot, token, func(value string) { token = value }, request)
 	runChainWhiteboxChecks(t, ctx, business, control, nil, cfg)
-}
-
-func TestAsyncCoreDirectRealDependencies(t *testing.T) {
-	t.Setenv("TEST_ASYNC_PROTOCOL_VERSION", "3")
-	TestAsyncCoreRealDependencies(t)
 }

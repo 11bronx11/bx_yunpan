@@ -32,9 +32,14 @@ type moveFixture struct {
 
 func newMoveFixture(t *testing.T) moveFixture {
 	t.Helper()
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	return moveFixtureAt(t, "TEST_POSTGRES_DSN")
+}
+
+func moveFixtureAt(t *testing.T, env string) moveFixture {
+	t.Helper()
+	dsn := os.Getenv(env)
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip(env + " is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
 	if err != nil {
@@ -120,7 +125,7 @@ func TestMoveFileChangesOnlyDirectoryMetadata(t *testing.T) {
 }
 
 func TestFileViewsDoNotReadLegacyAIStatus(t *testing.T) {
-	fixture := newMoveFixture(t)
+	fixture := moveFixtureAt(t, "TEST_LEGACY_POSTGRES_DSN")
 	documentID := uuid.New()
 	if err := fixture.db.Exec(`
 		INSERT INTO ai_documents (id, object_id, status, pipeline_version, model_version)
@@ -133,7 +138,7 @@ func TestFileViewsDoNotReadLegacyAIStatus(t *testing.T) {
 		t.Fatalf("load file: %v", err)
 	}
 	if file.AIStatus != nil {
-		t.Fatalf("file AI status = %v, want failed", file.AIStatus)
+		t.Fatalf("file AI status = %v, want nil", file.AIStatus)
 	}
 
 	_, files, err := fixture.service.Children(fixture.ownerID, fixture.source.ID)
@@ -141,7 +146,7 @@ func TestFileViewsDoNotReadLegacyAIStatus(t *testing.T) {
 		t.Fatalf("load children: %v", err)
 	}
 	if len(files) != 1 || files[0].AIStatus != nil {
-		t.Fatalf("children AI status = %+v, want failed", files)
+		t.Fatalf("children AI status = %+v, want nil", files)
 	}
 }
 

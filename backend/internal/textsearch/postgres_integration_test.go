@@ -1,25 +1,14 @@
 package textsearch
 
 import (
-	"os"
 	"strings"
 	"testing"
 
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 )
 
 func TestPostgresLexicalContract(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is required")
-	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, _ := db.DB()
-	defer sqlDB.Close()
+	db := testdb.AI(t)
 	for _, text := range []string{
 		"智能云盘支持中文搜索 PostgreSQL。",
 		"ＰＧ，ＥＳ：中文 搜索，单字盘。",

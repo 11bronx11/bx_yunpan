@@ -18,12 +18,13 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
 	"github.com/11bronx11/bx_yunpan/backend/internal/taskqueue"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 )
 
 func TestStoppedUploadSessionReleasesQuotaAndSchedulesCleanupOnce(t *testing.T) {
 	for _, status := range []string{StatusInitializing, StatusCompleting} {
 		t.Run(status, func(t *testing.T) {
-			f := newConcurrencyFixture(t)
+			f := concurrencyFixtureWithDB(t, testdb.LegacyBusiness(t))
 			maintenance := NewRecoveryService(f.db, f.service.objects, f.service.quota)
 			session := testActiveSession(f, time.Now().Add(time.Hour))
 			session.Status = status
@@ -83,7 +84,7 @@ func TestStoppedUploadSessionReleasesQuotaAndSchedulesCleanupOnce(t *testing.T) 
 }
 
 func TestMaintenanceFinishesVerificationWhoseTerminalTaskLostDomainUpdate(t *testing.T) {
-	f := newConcurrencyFixture(t)
+	f := concurrencyFixtureWithDB(t, testdb.LegacyBusiness(t))
 	maintenance := NewRecoveryService(f.db, f.service.objects, f.service.quota)
 	session := newVerifyingSession(f.userID, f.rootID, "terminal-verify.txt", []byte(uuid.NewString()))
 	if err := f.db.Create(&session).Error; err != nil {

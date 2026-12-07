@@ -1,1 +1,0 @@
-go vet ./...: passed with no issues

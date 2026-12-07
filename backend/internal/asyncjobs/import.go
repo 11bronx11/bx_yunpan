@@ -30,12 +30,18 @@ func CheckImport(ctx context.Context, business *gorm.DB, s *asynccontrol.Store) 
 	if marker == "true" {
 		return nil
 	}
-	var count int64
-	if err := business.WithContext(ctx).Table("outbox_events").Count(&count).Error; err != nil {
+	legacy, err := hasLegacyDeliveries(ctx, business)
+	if err != nil {
 		return err
 	}
-	if count != 0 {
-		return errors.New("run async-import after stopping all old API/relay/worker consumers before starting async-control")
+	if legacy {
+		var count int64
+		if err := business.WithContext(ctx).Table("outbox_events").Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("run async-import after stopping all old API/relay/worker consumers before starting async-control")
+		}
 	}
 	return s.DB.WithContext(ctx).Exec("INSERT INTO control_settings(key,value) VALUES('legacy_import_complete','true') ON CONFLICT DO NOTHING").Error
 }
@@ -51,6 +57,10 @@ func ImportLegacy(ctx context.Context, business *gorm.DB, s *asynccontrol.Store,
 	if marker == "true" {
 		return nil
 	}
+	legacy, err := hasLegacyDeliveries(ctx, business)
+	if err != nil {
+		return err
+	}
 	token, ok, err := s.AcquireModule(ctx, "relay", holder)
 	if err != nil {
 		return err
@@ -61,7 +71,7 @@ func ImportLegacy(ctx context.Context, business *gorm.DB, s *asynccontrol.Store,
 	defer s.DB.WithContext(context.WithoutCancel(ctx)).Exec("UPDATE module_leases SET lease_until=clock_timestamp() WHERE name='relay' AND token=?", token)
 	relay := asynccontrol.Relay{Control: s, Business: business, Source: "business-primary", Rows: 200, Bytes: 1 << 20, Plan: func(ctx context.Context, e asynccontrol.Event) ([]asynccontrol.Spec, error) {
 		specs, err := p.Plan(ctx, e)
-		if err == nil {
+		if err == nil && legacy {
 			specs, err = p.legacyAIPlan(ctx, e, specs)
 		}
 		if err != nil {
@@ -78,7 +88,7 @@ func ImportLegacy(ctx context.Context, business *gorm.DB, s *asynccontrol.Store,
 			var in asyncprotocol.Input
 			_ = json.Unmarshal(specs[i].Input, &in)
 			var budget struct{ Attempts, Dispatches int }
-			ids, err := legacyTaskIDs(ctx, business, e, specs[i], in)
+			ids, err := legacyTaskIDs(ctx, business, legacy, e, specs[i], in)
 			if err != nil {
 				return nil, err
 			}
@@ -127,7 +137,7 @@ func ImportLegacy(ctx context.Context, business *gorm.DB, s *asynccontrol.Store,
 		if err := json.Unmarshal(spec.Input, &in); err != nil {
 			return err
 		}
-		ids, err := legacyTaskIDs(ctx, business, e, spec, in)
+		ids, err := legacyTaskIDs(ctx, business, legacy, e, spec, in)
 		if err != nil {
 			return err
 		}
@@ -274,9 +284,22 @@ func ImportLegacy(ctx context.Context, business *gorm.DB, s *asynccontrol.Store,
 	return s.DB.WithContext(ctx).Exec("INSERT INTO control_settings(key,value) VALUES('legacy_import_complete','true') ON CONFLICT(key) DO UPDATE SET value='true'").Error
 }
 
+func hasLegacyDeliveries(ctx context.Context, db *gorm.DB) (bool, error) {
+	var exists bool
+	err := db.WithContext(ctx).Raw(`
+		SELECT to_regclass(format('%I.outbox_deliveries', n.nspname)) IS NOT NULL
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.oid = 'outbox_events'::regclass
+	`).Scan(&exists).Error
+	return exists, err
+}
+
 // Match exact legacy destinations within a semantic resource, never merge
 // sibling fanout budgets (e.g. thumbnail versus AI) or different upload stages.
-func legacyTaskIDs(ctx context.Context, db *gorm.DB, e asynccontrol.Event, spec asynccontrol.Spec, in asyncprotocol.Input) ([]string, error) {
+func legacyTaskIDs(ctx context.Context, db *gorm.DB, legacy bool, e asynccontrol.Event, spec asynccontrol.Spec, in asyncprotocol.Input) ([]string, error) {
+	if !legacy {
+		return nil, nil
+	}
 	destinations := []string{}
 	switch spec.Kind {
 	case "upload.verify":

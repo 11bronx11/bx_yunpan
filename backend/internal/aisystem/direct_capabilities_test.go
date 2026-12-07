@@ -29,9 +29,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Exercise every content stage after the generic artifact table has actually
-// been archived, including publication rollback and incompatible vector removal.
-func TestDirectContractedVisionReplacementAndQueries(t *testing.T) {
+// Exercise direct content publication, rollback and incompatible vector removal.
+func TestDirectVisionReplacementAndQueries(t *testing.T) {
 	db, store := directDatabases(t)
 	ctx := context.Background()
 	in := testInput()
@@ -43,15 +42,6 @@ func TestDirectContractedVisionReplacementAndQueries(t *testing.T) {
 	in.Intent.Size, in.Intent.ContentHash = int64(picture.Len()), aiprotocol.Hash(picture.Bytes())
 	publisher := &Publisher{DB: db, Control: store}
 	applyDirectIntent(t, publisher, in)
-	contract, err := os.ReadFile("../../ai-contract-migrations/000001_archive_artifacts.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := (&DirectMigrator{DB: db, Control: store}).Archive(ctx, string(contract)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Exec("DROP SCHEMA ai_v2_archive CASCADE") })
-
 	var visionCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -98,14 +88,14 @@ func TestDirectContractedVisionReplacementAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use an actual login with only published-view grants after contraction.
+	// Use an actual login with published-view and extension schema access.
 	// Online queries must neither require private tables nor acquire write rights.
 	role, password := "direct_query_"+strings.ReplaceAll(uuid.NewString(), "-", ""), uuid.NewString()
 	var schema string
 	if err := db.Raw("SELECT current_schema()").Scan(&schema).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'; GRANT USAGE ON SCHEMA %s TO %s", role, password, schema, role)).Error; err != nil {
+	if err := db.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'; GRANT USAGE ON SCHEMA %s, public TO %s", role, password, schema, role)).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

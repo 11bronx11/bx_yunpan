@@ -115,9 +115,6 @@ func (c Config) validateAISplit() error {
 	if err := c.Async.validateRuntime(); err != nil {
 		return err
 	}
-	if c.Async.BrokerPrefix == c.Async.LegacyBrokerPrefix {
-		return errors.New("AI worker needs a distinct v2 broker prefix")
-	}
 	if c.Async.ControlDSN == "" || c.TaskQueue.URL == "" {
 		return errors.New("AI asynchronous roles require control PG and RabbitMQ")
 	}

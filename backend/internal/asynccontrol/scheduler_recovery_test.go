@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"io"
 	"log/slog"
 	"net/url"
@@ -245,7 +246,7 @@ func TestSchedulerRecoveryMigrationRoundTripKeepsTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, direction := range []string{"down", "up"} {
-		body, err := os.ReadFile(filepath.Join("../../control-migrations", "000007_scheduler_recovery."+direction+".sql"))
+		body, err := os.ReadFile(filepath.Join(testdb.LegacyMigrations(t, "control-migrations"), "000007_scheduler_recovery."+direction+".sql"))
 		if err != nil {
 			t.Fatal(err)
 		}

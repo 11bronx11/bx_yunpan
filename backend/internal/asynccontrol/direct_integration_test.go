@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"testing"
 	"time"
 
@@ -156,22 +156,18 @@ func TestDirectEarlyNoticeAndPublisherFencing(t *testing.T) {
 	}
 }
 
-func TestDirectContractKeepsTenTablesAndRunsNewTasks(t *testing.T) {
-	s := directStore(t)
+func TestDirectSchemaRunsTasks(t *testing.T) {
+	s := New(testdb.Control(t))
+	s.ProtocolVersion = 3
 	ctx := context.Background()
-	contract, e := os.ReadFile("../../control-contract-migrations/000001_archive_v2.up.sql")
-	if e != nil {
+	if e := s.CheckProtocol(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.DB.Exec(string(contract)).Error; e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { s.DB.Exec("DROP SCHEMA async_v2_archive CASCADE") })
 	var count int64
-	if e = s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 10 {
-		t.Fatal("contracted table count", count, e)
+	if e := s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 10 {
+		t.Fatal("control table count", count, e)
 	}
-	task, e := s.Ensure(ctx, spec("after-contract"), "contract-test")
+	task, e := s.Ensure(ctx, spec("new-task"), "contract-test")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -184,12 +180,6 @@ func TestDirectContractKeepsTenTablesAndRunsNewTasks(t *testing.T) {
 	}
 	if e = s.Recover(ctx, 10); e != nil {
 		t.Fatal(e)
-	}
-	if n, e := s.HandoverDirectBatch(ctx, 100); e != nil || n != 0 {
-		t.Fatal("contracted restart handover", n, e)
-	}
-	if e = s.ActivateDirect(ctx); e != nil {
-		t.Fatal("contracted restart activation", e)
 	}
 }
 

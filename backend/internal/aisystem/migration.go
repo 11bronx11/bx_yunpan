@@ -45,7 +45,7 @@ func (m *Migrator) legacyStopped(ctx context.Context) error {
 		return e
 	}
 	if protocol == "v3" || protocol == "handover-v3" {
-		return errors.New("legacy AI split migration is retired; use ai-direct-admin for direct protocol handover")
+		return errors.New("historical AI migration requires the matching release and database")
 	}
 	if err := m.Control.WithContext(ctx).Exec("UPDATE queue_budgets SET paused_until='infinity' WHERE queue IN ('ai','search')").Error; err != nil {
 		return err

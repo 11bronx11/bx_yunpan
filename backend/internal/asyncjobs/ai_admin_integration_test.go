@@ -20,7 +20,7 @@ import (
 )
 
 func TestAIRedoRenewsGrantAndRetainsStoppedBudget(t *testing.T) {
-	business, control := testdb.Business(t), testdb.Control(t)
+	business, control := testdb.Business(t), testdb.LegacyControl(t)
 	s := asynccontrol.New(control)
 	aisystem.Register(s.Registry)
 	ctx := context.Background()

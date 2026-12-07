@@ -14,6 +14,7 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai/rag"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -21,6 +22,11 @@ import (
 )
 
 func databases(t *testing.T) (*gorm.DB, *asynccontrol.Store) {
+	t.Helper()
+	return schemaDatabases(t, testdb.LegacyMigrations(t, ""), "v2")
+}
+
+func schemaDatabases(t *testing.T, root, protocol string) (*gorm.DB, *asynccontrol.Store) {
 	t.Helper()
 	aiDSN, ctrlDSN := os.Getenv("TEST_AI_POSTGRES_DSN"), os.Getenv("TEST_CONTROL_POSTGRES_DSN")
 	if aiDSN == "" || ctrlDSN == "" {
@@ -40,10 +46,10 @@ func databases(t *testing.T) (*gorm.DB, *asynccontrol.Store) {
 		if err := db.Exec("CREATE SCHEMA " + schema).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Exec("SET search_path TO " + schema + ", public; SET bx.coordination_protocol='v2'").Error; err != nil {
+		if err := db.Exec("SET search_path TO " + schema + ", public; SET bx.coordination_protocol='" + protocol + "'; SET bx.ai_protocol='" + protocol + "'").Error; err != nil {
 			t.Fatal(err)
 		}
-		paths, _ := filepath.Glob("../../" + dir + "/*.up.sql")
+		paths, _ := filepath.Glob(filepath.Join(root, dir, "*.up.sql"))
 		sort.Strings(paths)
 		for _, p := range paths {
 			b, e := os.ReadFile(p)

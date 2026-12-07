@@ -11,7 +11,7 @@ import (
 )
 
 func TestBacklogCollectorTracksDurableWorkAndQueryFailure(t *testing.T) {
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	tx := db.Begin()
 	t.Cleanup(func() { _ = tx.Rollback().Error })
 	registry := prometheus.NewRegistry()

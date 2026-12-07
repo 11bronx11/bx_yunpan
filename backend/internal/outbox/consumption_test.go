@@ -27,11 +27,11 @@ func TestConsumeOnceRejectsInvalidInputsBeforeWriting(t *testing.T) {
 
 // This integration test is intentionally opt-in.  It uses one transaction
 // and rolls it back, so a shared development database is not mutated when a
-// caller explicitly supplies TEST_POSTGRES_DSN.
+// caller explicitly supplies TEST_LEGACY_POSTGRES_DSN.
 func TestConsumeOnceRunsEffectOnlyForFirstDelivery(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -77,9 +77,9 @@ func TestConsumeOnceRunsEffectOnlyForFirstDelivery(t *testing.T) {
 }
 
 func TestConsumeOnceMarkerRollsBackWithEffectFailure(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -141,34 +141,31 @@ func TestAppendOnlyEnvelopeRollsBackWithBusinessTransaction(t *testing.T) {
 		if err := AddEnvelope(tx, envelope); err != nil {
 			return err
 		}
-		var deliveries int64
-		if err := tx.Model(&Delivery{}).Where("event_id = ?", eventID).Count(&deliveries).Error; err != nil {
+		var events int64
+		if err := tx.Model(&Event{}).Where("id = ?", eventID).Count(&events).Error; err != nil {
 			return err
 		}
-		if deliveries != 0 {
-			return errors.New("unexpected delivery count inside transaction")
+		if events != 1 {
+			return errors.New("event was not inserted inside transaction")
 		}
 		return errors.New("rollback probe")
 	})
 	if transactionErr == nil || transactionErr.Error() != "rollback probe" {
 		t.Fatalf("transaction error = %v", transactionErr)
 	}
-	var events, deliveries int64
+	var events int64
 	if err := db.Model(&Event{}).Where("id = ?", eventID).Count(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&Delivery{}).Where("event_id = ?", eventID).Count(&deliveries).Error; err != nil {
-		t.Fatal(err)
-	}
-	if events != 0 || deliveries != 0 {
-		t.Fatalf("rolled back rows = events:%d deliveries:%d", events, deliveries)
+	if events != 0 {
+		t.Fatalf("events after rollback = %d, want 0", events)
 	}
 }
 
 func TestAddEnvelopeDeliveryFanoutIsUniquePerDestination(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -214,9 +211,9 @@ func TestAddEnvelopeDeliveryFanoutIsUniquePerDestination(t *testing.T) {
 }
 
 func TestEnsureRecoveryConcurrentInsertIsIdempotent(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {

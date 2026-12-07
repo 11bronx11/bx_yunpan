@@ -18,7 +18,7 @@ import (
 
 func recoveryDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	// Archived scanner tests start from legacy persisted delivery fixtures. This
 	// callback exists only in tests; current business writers remain append-only.
 	if err := db.Callback().Create().After("gorm:create").Register("fixture:legacy-fanout", func(tx *gorm.DB) {

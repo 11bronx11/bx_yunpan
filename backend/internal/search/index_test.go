@@ -33,9 +33,9 @@ func TestIndexVersionTransitionsAreMonotonic(t *testing.T) {
 // This opt-in probe uses the migrated local/staging schema and always rolls
 // back. It proves projection retries and tombstones work against PostgreSQL.
 func TestPostgresProjectionRetryAndTombstone(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -99,9 +99,9 @@ func TestPostgresProjectionRetryAndTombstone(t *testing.T) {
 }
 
 func TestPostgresIndexVersionLifecycle(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -135,9 +135,9 @@ func TestPostgresIndexVersionLifecycle(t *testing.T) {
 }
 
 func TestPostgresIndexProgressAndActivation(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -165,9 +165,9 @@ func TestPostgresIndexProgressAndActivation(t *testing.T) {
 }
 
 func TestPostgresIndexRollbackRestoresRetiredVersion(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -212,9 +212,9 @@ func TestPostgresIndexRollbackRestoresRetiredVersion(t *testing.T) {
 }
 
 func TestPostgresBackfillResumesAndActivates(t *testing.T) {
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN is not set")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN is not set")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {

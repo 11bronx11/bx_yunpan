@@ -102,7 +102,7 @@ func (s *Store) CheckProtocol(ctx context.Context) error {
 		return err
 	}
 	if protocol != fmt.Sprintf("v%d", s.ProtocolVersion) {
-		return fmt.Errorf("coordination handover incomplete (%s); run async-handover with old writers stopped", protocol)
+		return fmt.Errorf("control schema protocol is %q, expected %s", protocol, fmt.Sprintf("v%d", s.ProtocolVersion))
 	}
 	return nil
 }

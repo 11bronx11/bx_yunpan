@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -33,9 +32,7 @@ import (
 
 func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.Store {
 	s := asynccontrol.New(deps.Control)
-	if cfg.Async.ProtocolVersion == 3 {
-		s.ProtocolVersion = 3
-	}
+	s.ProtocolVersion = 3
 	s.PlanAbandoned = asyncjobs.AbandonedOutputs(cfg.Async.OutputSafety)
 	s.Critical = deps.Critical
 	s.MaxAttempts = cfg.Async.MaxAttempts
@@ -52,7 +49,6 @@ func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.St
 	s.CommitWindow = cfg.Async.CommitWindow
 	aisystem.Register(s.Registry)
 	planner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile()}
-	s.PlanContinuations = planner.Continuations
 	s.PlanCompleted = planner.Completed
 	s.PlanFailure = planner.Failure
 	s.Observe = planner.Observe
@@ -87,15 +83,12 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 	defer closeMonitor()
 	switch role {
 	case "async-control":
-		if err := asyncjobs.CheckImport(ctx, deps.Read, s); err != nil {
-			return err
-		}
 		processingKey, err := serviceauth.Private(cfg.AISplit.ProcessingSigningSeed)
 		if err != nil && cfg.AI.Enabled {
 			return err
 		}
 		aiPlanner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile(), ProcessingKey: processingKey}
-		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: (&asyncjobs.Planner{ProtocolVersion: cfg.Async.ProtocolVersion, Read: deps.Read, AI: cfg.AI.Enabled, Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety, AIIntent: aiPlanner.Intent}).Plan}
+		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: (&asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion, Read: deps.Read, AI: cfg.AI.Enabled, Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety, AIIntent: aiPlanner.Intent}).Plan}
 		return runAsyncGroup(ctx,
 			func(c context.Context) error { return runAICacheRelay(c, cfg, s, logger) },
 			func(c context.Context) error {
@@ -106,9 +99,6 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 			func(c context.Context) error {
 				return s.RunModule(c, "maintenance", cfg.App.InstanceID, func(live context.Context, _ uuid.UUID) error {
 					for live.Err() == nil {
-						if err := s.RecoverLegacyOutputs(live, 100, cfg.Async.OutputSafety); err != nil {
-							return err
-						}
 						if err := s.Maintain(live, 100, cfg.Async.DetailRetention); err != nil {
 							return err
 						}
@@ -141,28 +131,16 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 		applier := &asyncjobs.Committer{Business: deps.Business, Control: s, Upload: uploads, Objects: objects, Media: media.NewService(deps.Business, objects, nil, nil, cfg.Storage.Bucket, cfg.Storage.ReadURLTTL), GCDelay: cfg.Outbox.GCDelay, Auxiliary: commitAuxiliary}
 		computer := &asyncjobs.Computer{Control: s, Read: deps.Read, Storage: storage}
 		queue := map[string]string{"upload-worker": "upload", "object-worker": "object", "media-worker": "media", "gc-worker": "gc"}[role]
-		compute := func(c context.Context, t asynccontrol.Task) (json.RawMessage, error) {
-			out, err := computer.Compute(c, t)
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(out)
-		}
 		direct := &asyncjobs.DirectWorker{Computer: computer, Committer: applier}
+		permanent := func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }
 		worker := func(c context.Context) error {
-			if s.ProtocolVersion == 3 {
-				return s.RunDirectWorker(c, broker, queue, cfg.Async.Concurrency, direct, func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }, logger)
-			}
-			return s.RunWorker(c, broker, queue, cfg.Async.Concurrency, compute, func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }, logger, applier.Apply)
+			return s.RunDirectWorker(c, broker, queue, cfg.Async.Concurrency, direct, permanent, logger)
 		}
 		if role != "gc-worker" {
 			return worker(ctx)
 		}
 		return runAsyncGroup(ctx, worker, func(c context.Context) error {
-			if s.ProtocolVersion == 3 {
-				return s.RunDirectWorker(c, broker, "core-command", 1, direct, func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }, logger)
-			}
-			return s.RunWorker(c, broker, "core-command", 1, nil, func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }, logger, applier.Apply)
+			return s.RunDirectWorker(c, broker, "core-command", 1, direct, permanent, logger)
 		}, func(c context.Context) error {
 			return s.RunModule(c, "business-event-retention", cfg.App.InstanceID, func(live context.Context, _ uuid.UUID) error {
 				for live.Err() == nil {

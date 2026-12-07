@@ -43,10 +43,10 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	}
 	fail := func(err error) (*AsyncSet, error) { a.Close(); return nil, err }
 	var err error
-	if a.Control, err = open(ProtocolDSN(cfg.Async.ControlDSN, cfg.Async.ProtocolVersion), cfg.Async.ControlMaxOpen, cfg.Async.ControlMaxIdle); err != nil {
+	if a.Control, err = open(ProtocolDSN(cfg.Async.ControlDSN, 3), cfg.Async.ControlMaxOpen, cfg.Async.ControlMaxIdle); err != nil {
 		return fail(err)
 	}
-	if a.Critical, err = open(ProtocolDSN(cfg.Async.ControlDSN, cfg.Async.ProtocolVersion), cfg.Async.CriticalMaxOpen, 1); err != nil {
+	if a.Critical, err = open(ProtocolDSN(cfg.Async.ControlDSN, 3), cfg.Async.CriticalMaxOpen, 1); err != nil {
 		return fail(err)
 	}
 	readDSN, err := readOnlyDSN(cfg.Async.BusinessReadDSN)

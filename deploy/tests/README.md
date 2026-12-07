@@ -51,9 +51,9 @@ python3 deploy/tests/repair-canonical-intents-20261120.py --output artifacts/int
 python3 deploy/tests/repair-canonical-intents-20261120.py --apply --output artifacts/intent-repair-<标识>
 ```
 
-### v3 切换后验收
+### 已有环境的历史 v3 验收
 
-先按 `PG_SIMPLIFICATION_EXECUTION_2026-11-19.md` 完成停旧写者、备份、控制任务交接、摘要节点交接、AI 激活及控制激活。实际配置必须同时设置协议 3、新队列前缀和真实旧前缀。`ai-direct-admin` 的 Compose 角色必须取得显式 AI 迁移 DSN；本次实际交接发现并补齐该接线。切换协议与执行 contract 归档是两个独立动作，以下脚本不归档或删除历史表。
+以下脚本保留当时有存量记录的验收流程，依赖当时版本的历史表和账号。当前空库使用 v3 基线，核心链路回归见 `go test ./internal/bootstrap -run '^TestAsyncCoreRealDependencies$'`，夹具环境变量见根目录 `AGENTS.md`。
 
 ```bash
 FINAL_OUTPUT=artifacts/v3-<标识> node deploy/tests/v3-acceptance.mjs

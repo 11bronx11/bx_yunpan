@@ -328,7 +328,7 @@ func TestPostgresWakeupIsDeliveredAfterDeliveryCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listener := pq.NewListener(os.Getenv("TEST_POSTGRES_DSN"), time.Second, 5*time.Second, nil)
+	listener := pq.NewListener(os.Getenv("TEST_LEGACY_POSTGRES_DSN"), time.Second, 5*time.Second, nil)
 	t.Cleanup(func() { _ = listener.Close() })
 	listenResult := make(chan error, 1)
 	go func() { listenResult <- listener.Listen(deliveryWakeupChannel) }()

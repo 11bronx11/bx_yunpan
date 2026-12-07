@@ -20,9 +20,6 @@ func newReadCache(db *gorm.DB, r redis.UniversalClient, cfg config.Config) *read
 	return readcache.New(db, r, readcache.Options{Enabled: c.Enabled, ProofTTL: c.ProofTTL, FillTimeout: c.FillTimeout, RedisBudget: c.RedisBudget, ControlLease: c.ControlLease, ClockMargin: c.ClockMargin, FallbackConcurrency: c.FallbackConcurrency})
 }
 func runCacheWorker(ctx context.Context, cfg config.Config, deps *dependencies.AsyncSet, s *asynccontrol.Store, broker *asynccontrol.Broker, logger *slog.Logger) error {
-	if s.ProtocolVersion != 3 {
-		return errors.New("cache worker requires activated v3")
-	}
 	client := redis.NewClient(&redis.Options{Addr: cfg.Redis.CacheAddr, Password: cfg.Redis.CachePassword, DB: cfg.Redis.CacheDB, MaxRetries: -1, PoolSize: 4, ContextTimeoutEnabled: true, DialTimeout: cfg.ReadCache.RedisBudget, ReadTimeout: cfg.ReadCache.RedisBudget, WriteTimeout: cfg.ReadCache.RedisBudget, PoolTimeout: cfg.ReadCache.RedisBudget})
 	defer client.Close()
 	cache := newReadCache(deps.Read, client, cfg)
@@ -81,7 +78,7 @@ func runCacheWorker(ctx context.Context, cfg config.Config, deps *dependencies.A
 }
 
 func runAICacheRelay(ctx context.Context, cfg config.Config, s *asynccontrol.Store, logger *slog.Logger) error {
-	if !cfg.AI.Enabled || cfg.Async.ProtocolVersion != 3 {
+	if !cfg.AI.Enabled {
 		<-ctx.Done()
 		return ctx.Err()
 	}

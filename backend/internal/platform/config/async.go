@@ -7,8 +7,7 @@ import (
 )
 
 type Async struct {
-	ProtocolVersion                                                  int
-	BrokerPrefix, LegacyBrokerPrefix                                 string
+	BrokerPrefix                                                     string
 	MaxAttempts, MaxDispatches, StagingDays                          int
 	TaskLifetime                                                     time.Duration
 	ControlDSN, BusinessReadDSN                                      string
@@ -25,10 +24,8 @@ type Async struct {
 
 func loadAsync() Async {
 	return Async{
-		ProtocolVersion:    envInt("ASYNC_PROTOCOL_VERSION", 2),
-		BrokerPrefix:       env("ASYNC_BROKER_PREFIX", "bx.async.v2"),
-		LegacyBrokerPrefix: env("ASYNC_LEGACY_BROKER_PREFIX", "bx.async.v1"),
-		MaxAttempts:        envInt("ASYNC_MAX_ATTEMPTS", 12), MaxDispatches: envInt("ASYNC_MAX_DISPATCHES", 20), StagingDays: envInt("ASYNC_STAGING_DAYS", 14), TaskLifetime: envDuration("ASYNC_TASK_LIFETIME", 24*time.Hour),
+		BrokerPrefix: env("ASYNC_BROKER_PREFIX", "bx.async.v3"),
+		MaxAttempts:  envInt("ASYNC_MAX_ATTEMPTS", 12), MaxDispatches: envInt("ASYNC_MAX_DISPATCHES", 20), StagingDays: envInt("ASYNC_STAGING_DAYS", 14), TaskLifetime: envDuration("ASYNC_TASK_LIFETIME", 24*time.Hour),
 		ControlDSN: env("ASYNC_CONTROL_DSN", ""), BusinessReadDSN: env("POSTGRES_READONLY_DSN", ""),
 		ControlMaxOpen: envInt("ASYNC_CONTROL_MAX_OPEN_CONNS", 8), ControlMaxIdle: envInt("ASYNC_CONTROL_MAX_IDLE_CONNS", 2), CriticalMaxOpen: envInt("ASYNC_CONTROL_CRITICAL_CONNS", 2),
 		RelayRows: envInt("ASYNC_RELAY_ROWS", 200), RelayBytes: envInt("ASYNC_RELAY_BYTES", 1<<20), PollMin: envDuration("ASYNC_POLL_MIN", 100*time.Millisecond), PollMax: envDuration("ASYNC_POLL_MAX", 2*time.Second), Lease: envDuration("ASYNC_LEASE", 30*time.Second),
@@ -40,20 +37,11 @@ func loadAsync() Async {
 
 func (c Config) validateAsync() error {
 	a := c.Async
-	if c.Async.ProtocolVersion == 3 && c.AI.Enabled && (c.Role == "async-control" || c.Role == "cache-worker") && (c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
+	if c.AI.Enabled && (c.Role == "async-control" || c.Role == "cache-worker") && (c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
 		return errors.New("AI cache source and receipt DSNs required for enabled cache projection")
 	}
-	if c.Role == "cache-worker" && (a.ProtocolVersion != 3 || c.Redis.CacheAddr == "" || c.ReadCache.CoreReceiptDSN == "") {
-		return errors.New("cache-worker requires v3, cache Redis and receipt writer DSN")
-	}
-	if a.ProtocolVersion != 2 && a.ProtocolVersion != 3 {
-		return errors.New("ASYNC_PROTOCOL_VERSION must be 2 or 3")
-	}
-	if a.ProtocolVersion == 3 && (a.BrokerPrefix == "bx.async.v2" || a.BrokerPrefix == "bx.async.v1") {
-		return errors.New("v3 requires an isolated ASYNC_BROKER_PREFIX")
-	}
-	if a.BrokerPrefix == "bx.async.v1" {
-		return errors.New("ASYNC_BROKER_PREFIX must use an isolated v2 topology; old messages require async-handover")
+	if c.Role == "cache-worker" && (c.Redis.CacheAddr == "" || c.ReadCache.CoreReceiptDSN == "") {
+		return errors.New("cache-worker requires cache Redis and receipt writer DSN")
 	}
 	if strings.TrimSpace(c.App.InstanceID) == "" || c.Postgres.MaxOpenConns < 1 || c.Postgres.MaxIdleConns < 0 || c.Postgres.MaxIdleConns > c.Postgres.MaxOpenConns {
 		return errors.New("invalid async instance or business pool bounds")
@@ -86,14 +74,11 @@ func (c Config) validateAsync() error {
 }
 
 func (a Async) validateRuntime() error {
-	if a.ProtocolVersion != 0 && a.ProtocolVersion != 2 && a.ProtocolVersion != 3 {
-		return errors.New("ASYNC_PROTOCOL_VERSION must be 2 or 3")
+	if a.TaskLifetime <= 0 || a.TaskLifetime+a.OutputSafety+time.Hour >= 8*24*time.Hour {
+		return errors.New("async task lifetime and I/O safety must fit the eight-day AI retirement grace")
 	}
-	if a.ProtocolVersion == 3 && (a.TaskLifetime <= 0 || a.TaskLifetime+a.OutputSafety+time.Hour >= 8*24*time.Hour) {
-		return errors.New("v3 task lifetime and I/O safety must fit the eight-day AI retirement grace")
-	}
-	if a.ProtocolVersion == 3 && (a.BrokerPrefix == "bx.async.v2" || a.BrokerPrefix == "bx.async.v1") {
-		return errors.New("v3 requires an isolated broker prefix")
+	if a.BrokerPrefix == "" || a.BrokerPrefix == "bx.async.v1" || a.BrokerPrefix == "bx.async.v2" {
+		return errors.New("ASYNC_BROKER_PREFIX must identify a v3 queue namespace")
 	}
 
 	if a.ControlMaxOpen < 1 || a.ControlMaxIdle < 0 || a.ControlMaxIdle > a.ControlMaxOpen || a.CriticalMaxOpen < 1 || a.RelayRows < 1 || a.RelayRows > 2000 || a.RelayBytes < 1024 || a.RelayBytes > 16<<20 || a.Concurrency < 1 || a.Concurrency > 128 || a.ScanBatch < 1 || a.RecoveryBatch < 1 || a.RecoveryBatch > 2000 {

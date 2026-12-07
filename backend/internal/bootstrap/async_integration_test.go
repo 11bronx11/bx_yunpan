@@ -35,11 +35,11 @@ import (
 // TestAsyncCoreRealDependencies. Exercises legacy handlers and periodic runners.
 // Every run has its own vhost, user and bucket; no existing queue is purged.
 func TestAsyncUploadAndGCWithTwoMaintenanceScanners(t *testing.T) {
-	dsn, endpoint, rabbit, management := os.Getenv("TEST_POSTGRES_DSN"), os.Getenv("TEST_MINIO_ENDPOINT"), os.Getenv("TEST_RABBITMQ_URL"), os.Getenv("TEST_RABBITMQ_MANAGEMENT_URL")
+	dsn, endpoint, rabbit, management := os.Getenv("TEST_LEGACY_POSTGRES_DSN"), os.Getenv("TEST_MINIO_ENDPOINT"), os.Getenv("TEST_RABBITMQ_URL"), os.Getenv("TEST_RABBITMQ_MANAGEMENT_URL")
 	if dsn == "" || endpoint == "" || rabbit == "" || management == "" {
 		t.Skip("isolated PostgreSQL, RabbitMQ and MinIO required")
 	}
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(os.Getenv("TEST_MINIO_ACCESS_KEY"), os.Getenv("TEST_MINIO_SECRET_KEY"), ""), Region: "us-east-1"})
 	if err != nil {
 		t.Fatal(err)

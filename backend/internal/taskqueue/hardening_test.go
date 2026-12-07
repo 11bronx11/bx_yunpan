@@ -195,9 +195,9 @@ func TestRabbitMQWeightedDispatchWithSaturatedQueues(t *testing.T) {
 
 func hardeningStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	dsn := os.Getenv("TEST_LEGACY_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN required")
+		t.Skip("TEST_LEGACY_POSTGRES_DSN required")
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {

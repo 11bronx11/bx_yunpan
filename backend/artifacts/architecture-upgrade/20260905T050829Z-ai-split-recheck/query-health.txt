@@ -1,3 +1,0 @@
-grpc_health=FAILED
-metrics=failed
-query_exit=1
