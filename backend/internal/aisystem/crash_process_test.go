@@ -108,7 +108,7 @@ func TestAICrashProcessHelper(t *testing.T) {
 	}
 	controlPool, _ := controlDB.DB()
 	defer controlPool.Close()
-	publisher := Publisher{DB: db, Control: asynccontrol.New(controlDB)}
+	publisher := Publisher{DB: db, Control: asynccontrol.NewLegacy(controlDB)}
 	if _, err := publisher.Publish(context.Background(), payload.Task, payload.Result); err != nil {
 		t.Fatal(err)
 	}

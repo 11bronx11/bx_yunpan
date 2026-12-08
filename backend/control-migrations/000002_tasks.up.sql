@@ -1,15 +1,5 @@
 BEGIN;
 
-CREATE FUNCTION fence_coordination_writer() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
- IF current_setting('bx.coordination_protocol', true) IS DISTINCT FROM 'v3' THEN
-  RAISE EXCEPTION 'control tasks require a v3 writer';
- END IF;
- RETURN NEW;
-END $$;
-
 CREATE TABLE tasks (
     id uuid NOT NULL,
     semantic_key text NOT NULL,
@@ -42,7 +32,6 @@ CREATE TABLE tasks (
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     stopped_at timestamptz,
     effect_target text NOT NULL DEFAULT 'core',
-    protocol_version integer NOT NULL DEFAULT 3 CHECK (protocol_version = 3),
     outcome text NOT NULL DEFAULT '',
     phase text NOT NULL DEFAULT 'execute',
     dispatch_state text NOT NULL DEFAULT 'pending',
@@ -62,12 +51,12 @@ CREATE TABLE tasks (
     CONSTRAINT tasks_semantic_key_key UNIQUE (semantic_key)
 );
 CREATE INDEX tasks_parent ON tasks (parent_id) WHERE (parent_id IS NOT NULL);
-CREATE INDEX tasks_retention ON tasks (updated_at, id) WHERE (state = ANY (ARRAY['succeeded', 'superseded', 'rejected', 'failed']));
-CREATE INDEX tasks_v3_execute_deadline ON tasks (deadline, id) WHERE ((protocol_version = 3) AND (state = 'pending') AND (phase = 'execute'));
-CREATE INDEX tasks_v3_exhausted_budget ON tasks (id) WHERE ((protocol_version = 3) AND (state = 'pending') AND (((phase = 'execute') AND (attempts >= max_attempts)) OR ((dispatch_state = ANY (ARRAY['pending', 'publishing'])) AND (dispatches >= max_dispatches))));
-CREATE INDEX tasks_v3_publish_due ON tasks (queue, dispatch_not_before, id) WHERE ((protocol_version = 3) AND (state = 'pending') AND (dispatch_state = ANY (ARRAY['pending', 'publishing'])));
-CREATE INDEX tasks_v3_receipt_deadline ON tasks (receipt_check_deadline, id) WHERE ((protocol_version = 3) AND (state = 'pending') AND (phase = 'reconcile'));
-CREATE INDEX tasks_v3_running ON tasks (lease_until, id) WHERE ((protocol_version = 3) AND (state = 'running'));
+CREATE INDEX tasks_retention ON tasks (updated_at, id) WHERE (state = 'done');
+CREATE INDEX tasks_execute_deadline ON tasks (deadline, id) WHERE ((state = 'pending') AND (phase = 'execute'));
+CREATE INDEX tasks_exhausted_budget ON tasks (id) WHERE ((state = 'pending') AND (((phase = 'execute') AND (attempts >= max_attempts)) OR ((dispatch_state = ANY (ARRAY['pending', 'publishing'])) AND (dispatches >= max_dispatches))));
+CREATE INDEX tasks_publish_due ON tasks (queue, dispatch_not_before, id) WHERE ((state = 'pending') AND (dispatch_state = ANY (ARRAY['pending', 'publishing'])));
+CREATE INDEX tasks_receipt_deadline ON tasks (receipt_check_deadline, id) WHERE ((state = 'pending') AND (phase = 'reconcile'));
+CREATE INDEX tasks_running ON tasks (lease_until, id) WHERE ((state = 'running'));
 
 CREATE TABLE task_sources (
     task_id uuid NOT NULL,
@@ -82,7 +71,5 @@ ALTER TABLE ONLY task_sources
 
 ALTER TABLE ONLY tasks
     ADD CONSTRAINT tasks_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES tasks(id);
-
-CREATE TRIGGER coordination_writer BEFORE INSERT OR UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION fence_coordination_writer();
 
 COMMIT;

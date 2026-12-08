@@ -70,11 +70,10 @@ CREATE TABLE async_commit_receipts (
     result_id uuid NOT NULL,
     outcome text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    protocol_version integer NOT NULL DEFAULT 2,
     task_id uuid,
     effect_kind text NOT NULL DEFAULT '',
     CONSTRAINT async_commit_receipts_pkey PRIMARY KEY (semantic_key)
 );
-CREATE UNIQUE INDEX async_receipt_v3_task ON async_commit_receipts (task_id) WHERE protocol_version = 3;
+CREATE UNIQUE INDEX async_receipt_task ON async_commit_receipts (task_id) WHERE task_id IS NOT NULL;
 
 COMMIT;

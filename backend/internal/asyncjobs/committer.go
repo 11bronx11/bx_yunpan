@@ -39,7 +39,6 @@ type commitIdentity struct {
 }
 
 type receipt struct {
-	ProtocolVersion                        int
 	TaskID                                 *uuid.UUID
 	EffectKind                             string
 	SemanticKey, InputDigest, ResultDigest string
@@ -120,8 +119,8 @@ func (c *Committer) commitDomain(tx *gorm.DB, t asynccontrol.Task, r commitIdent
 		if existing.InputDigest != r.InputDigest || existing.ResultDigest != r.Digest || existing.ResultID != r.ID {
 			return decision, asynccontrol.ErrConflict
 		}
-		if t.ProtocolVersion == 3 {
-			if existing.ProtocolVersion != 3 || existing.TaskID == nil || *existing.TaskID != t.ID || existing.EffectKind != t.Kind {
+		if t.IsDirect() {
+			if existing.TaskID == nil || *existing.TaskID != t.ID || existing.EffectKind != t.Kind {
 				return decision, asynccontrol.ErrConflict
 			}
 			if e := cleanupUnadopted(tx, t, in, out); e != nil {
@@ -135,7 +134,7 @@ func (c *Committer) commitDomain(tx *gorm.DB, t asynccontrol.Task, r commitIdent
 	if t.Phase == "reconcile" {
 		return decision, asynccontrol.ErrReceiptMissing
 	}
-	if t.ProtocolVersion == 3 {
+	if t.IsDirect() {
 		var now time.Time
 		if e := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; e != nil {
 			return decision, e
@@ -187,10 +186,12 @@ func (c *Committer) commitDomain(tx *gorm.DB, t asynccontrol.Task, r commitIdent
 	if decision.RescheduleAt != nil {
 		return decision, nil
 	}
-	if t.ProtocolVersion == 3 {
+	var taskID *uuid.UUID
+	if t.IsDirect() {
+		taskID = &t.ID
 		if e := cleanupUnadopted(tx, t, in, out); e != nil {
 			return decision, e
 		}
 	}
-	return decision, tx.Create(&receipt{SemanticKey: t.SemanticKey, InputDigest: r.InputDigest, ResultDigest: r.Digest, ResultID: r.ID, Outcome: decision.Outcome, ProtocolVersion: t.ProtocolVersion, TaskID: &t.ID, EffectKind: t.Kind}).Error
+	return decision, tx.Create(&receipt{SemanticKey: t.SemanticKey, InputDigest: r.InputDigest, ResultDigest: r.Digest, ResultID: r.ID, Outcome: decision.Outcome, TaskID: taskID, EffectKind: t.Kind}).Error
 }

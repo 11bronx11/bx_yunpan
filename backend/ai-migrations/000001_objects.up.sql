@@ -2,29 +2,6 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
-CREATE FUNCTION fence_ai_publication_writer() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
- IF current_setting('bx.ai_protocol', true) IS DISTINCT FROM 'v3' THEN
-  RAISE EXCEPTION 'AI objects require a v3 writer';
- END IF;
- RETURN NEW;
-END $$;
-
-CREATE FUNCTION fence_ai_content_writer() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE row_data jsonb := to_jsonb(NEW); direct boolean;
-BEGIN
- SELECT writer_protocol=3 INTO direct FROM ai_objects
- WHERE object_id=(row_data->>'object_id')::uuid AND content_generation=(row_data->>'content_generation')::bigint;
- IF direct AND current_setting('bx.ai_protocol',true) IS DISTINCT FROM 'v3' THEN
-  RAISE EXCEPTION 'AI content requires direct protocol writer';
- END IF;
- RETURN NEW;
-END $$;
-
 CREATE TABLE ai_objects (
     object_id uuid NOT NULL,
     content_generation bigint NOT NULL,
@@ -45,10 +22,8 @@ CREATE TABLE ai_objects (
     active_summary_id uuid,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    writer_protocol integer NOT NULL DEFAULT 3,
     CONSTRAINT ai_objects_content_generation_check CHECK ((content_generation > 0)),
     CONSTRAINT ai_objects_size_check CHECK ((size >= 0)),
-    CONSTRAINT ai_objects_writer_protocol_check CHECK (writer_protocol = 3),
     CONSTRAINT ai_objects_pkey PRIMARY KEY (object_id, content_generation)
 );
 
@@ -106,9 +81,5 @@ CREATE VIEW ai_published_capabilities AS
     s.observed_at
    FROM (ai_capability_status s
      JOIN ai_published_objects o USING (object_id, content_generation));
-
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_capability_status FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
-CREATE TRIGGER ai_object_writer BEFORE INSERT OR UPDATE ON ai_objects FOR EACH ROW EXECUTE FUNCTION fence_ai_publication_writer();
 
 COMMIT;

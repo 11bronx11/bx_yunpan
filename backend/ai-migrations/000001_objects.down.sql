@@ -8,8 +8,4 @@ DROP TABLE ai_capability_status;
 
 DROP TABLE ai_objects;
 
-DROP FUNCTION fence_ai_content_writer();
-
-DROP FUNCTION fence_ai_publication_writer();
-
 COMMIT;

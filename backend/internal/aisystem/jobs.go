@@ -112,7 +112,7 @@ func (p *Planner) finishJob(tx *gorm.DB, s *asynccontrol.Store, t asynccontrol.T
 		ResultBody    json.RawMessage
 	}
 	query := `SELECT l.target,CASE WHEN t.state IN ('done','stopped') THEN t.outcome ELSE t.state END AS state,l.completion_refs AS result_body FROM ai_job_task_links l JOIN tasks t ON t.id=l.task_id WHERE l.job_id=?`
-	if t.ProtocolVersion != 3 {
+	if !t.IsDirect() {
 		query = `SELECT l.target,CASE WHEN t.state IN ('done','stopped') THEN t.outcome ELSE t.state END AS state,r.body AS result_body FROM ai_job_task_links l JOIN tasks t ON t.id=l.task_id LEFT JOIN results r ON r.id=t.result_id WHERE l.job_id=?`
 	}
 	if err := tx.Raw(query, observer.JobID).Scan(&rows).Error; err != nil {
@@ -138,7 +138,7 @@ func (p *Planner) finishJob(tx *gorm.DB, s *asynccontrol.Store, t asynccontrol.T
 		if state == "" {
 			if stopped(states["intent"]) || stopped(states["source"]) && target != "source" || stopped(states["text"]) && (target == "vectors" || target == "projection_text" || target == "projection_vector") || stopped(states["vectors"]) && target == "projection_vector" {
 				state = "failed"
-				if t.ProtocolVersion == 3 {
+				if t.IsDirect() {
 					// A descendant which will never run inherits the proved parent
 					// conclusion. An unknown receipt is never reported as failure.
 					for _, prerequisite := range []string{"intent", "source", "text", "vectors"} {
@@ -181,7 +181,7 @@ func (p *Planner) finishJob(tx *gorm.DB, s *asynccontrol.Store, t asynccontrol.T
 func stopped(s string) bool { return asynccontrol.Terminal(s) && s != asynccontrol.Succeeded }
 
 func taskObservers(tx *gorm.DB, t asynccontrol.Task, i aiprotocol.Intent) ([]aiprotocol.JobObserver, error) {
-	if t.ProtocolVersion != 3 {
+	if !t.IsDirect() {
 		return requestObservers(tx, i)
 	}
 	return jobObservers(i), nil

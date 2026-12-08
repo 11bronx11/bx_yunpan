@@ -111,8 +111,4 @@ CREATE VIEW ai_published_targets AS
    FROM ai_projection_targets
   WHERE (state = 'active');
 
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_orphan_projections FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_projection_states FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
 COMMIT;

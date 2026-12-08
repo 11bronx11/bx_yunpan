@@ -25,9 +25,6 @@ func TestProjectionCrashWindowsAndReadOnlyFinalReconcile(t *testing.T) {
 	control := testdb.Control(t)
 	pool, _ := control.DB()
 	pool.SetMaxOpenConns(1)
-	if err := control.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-		t.Fatal(err)
-	}
 	store := asynccontrol.New(control)
 	store.ProtocolVersion = 3
 	owner, folder := uuid.New(), uuid.New()
@@ -150,9 +147,6 @@ func TestAIProjectionSourceWaitsForSafeXminAndDeduplicatesTransaction(t *testing
 	control := testdb.Control(t)
 	pool, _ := control.DB()
 	pool.SetMaxOpenConns(1)
-	if err := control.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-		t.Fatal(err)
-	}
 	store := asynccontrol.New(control)
 	store.ProtocolVersion = 3
 	relay.Control = store

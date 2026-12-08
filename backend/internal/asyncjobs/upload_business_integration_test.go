@@ -504,7 +504,7 @@ func (f businessUploadFixture) acceptedApply(t *testing.T, x businessUploadResul
 			return completion.Outcome, err
 		}
 	}
-	f.c.Control = asynccontrol.New(testdb.LegacyControl(t))
+	f.c.Control = asynccontrol.NewLegacy(testdb.LegacyControl(t))
 	task, err := f.c.Control.Ensure(context.Background(), asynccontrol.Spec{Kind: x.task.Kind, SemanticKey: x.task.SemanticKey, OwnerKey: f.owner.String(), ResourceKey: x.in.SessionID.String(), ShardKey: f.owner.String(), Input: raw}, "fixture")
 	if err != nil {
 		t.Fatal(err)

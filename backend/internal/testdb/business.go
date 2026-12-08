@@ -47,7 +47,7 @@ func LegacyBusiness(t *testing.T) *gorm.DB {
 func database(t *testing.T, envKey, migrations string) *gorm.DB {
 	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
-	return scopedDatabase(t, envKey, filepath.Join(filepath.Dir(file), "../..", migrations), "-c bx.coordination_protocol=v3 -c bx.ai_protocol=v3")
+	return scopedDatabase(t, envKey, filepath.Join(filepath.Dir(file), "../..", migrations), "")
 }
 
 func scopedDatabase(t *testing.T, envKey, migrations, options string) *gorm.DB {
@@ -70,7 +70,9 @@ func scopedDatabase(t *testing.T, envKey, migrations, options string) *gorm.DB {
 	}
 	q := u.Query()
 	q.Set("search_path", schema+",public")
-	q.Set("options", options)
+	if options != "" {
+		q.Set("options", options)
+	}
 	u.RawQuery = q.Encode()
 	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {

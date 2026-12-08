@@ -3,6 +3,7 @@ package asynccontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -94,6 +95,23 @@ func (s *Store) Maintain(ctx context.Context, limit int, retention time.Duration
  AND NOT EXISTS(SELECT 1 FROM task_sources s JOIN tasks t ON t.id=s.task_id WHERE s.source_key='event:'||e.id::text AND t.state NOT IN ('done')) ORDER BY e.created_at LIMIT ?
  )`, retention.Milliseconds(), limit).Error
 	})
+}
+
+func (s *Store) CheckSchema(ctx context.Context) error {
+	var ready bool
+	err := s.DB.WithContext(ctx).Raw(`SELECT
+		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
+			AND attname='receipt_check_deadline' AND NOT attisdropped)
+		AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
+			AND attname='protocol_version' AND NOT attisdropped)
+		AND to_regclass('ai_job_task_links') IS NOT NULL`).Scan(&ready).Error
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return errors.New("run the control database migrations before starting workers")
+	}
+	return nil
 }
 
 func (s *Store) CheckProtocol(ctx context.Context) error {

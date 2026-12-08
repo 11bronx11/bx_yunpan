@@ -31,7 +31,6 @@ func main() {
 	must(err)
 	defer deps.Close()
 	s := asynccontrol.New(deps.Control)
-	s.ProtocolVersion = 3
 	aisystem.Register(s.Registry)
 	id, err := uuid.Parse(os.Args[2])
 	must(err)

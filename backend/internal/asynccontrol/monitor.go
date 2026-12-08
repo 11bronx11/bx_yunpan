@@ -61,7 +61,7 @@ func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm
 		}
 		query := `SELECT queue,state,count(*) AS count,EXTRACT(EPOCH FROM clock_timestamp()-min(updated_at)) AS age,sum(attempts) AS attempts,sum(commit_attempts) AS commits FROM tasks WHERE protocol_version=2 GROUP BY queue,state`
 		if s.ProtocolVersion == 3 {
-			query = `SELECT queue,state,count(*) AS count,EXTRACT(EPOCH FROM clock_timestamp()-min(updated_at)) AS age,sum(attempts) AS attempts,0 AS commits FROM tasks WHERE protocol_version=3 GROUP BY queue,state`
+			query = `SELECT queue,state,count(*) AS count,EXTRACT(EPOCH FROM clock_timestamp()-min(updated_at)) AS age,sum(attempts) AS attempts,0 AS commits FROM tasks GROUP BY queue,state`
 		}
 		if err := s.DB.WithContext(bounded).Raw(query).Scan(&groups).Error; err != nil {
 			http.Error(w, "control unavailable", 503)

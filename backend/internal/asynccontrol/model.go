@@ -168,8 +168,23 @@ type Notice struct {
 	Shard              int             `json:"shard,omitempty"`
 }
 
+// IsDirect also recognizes tasks read from the current schema, which stores
+// their delivery state in-row and has no execution protocol column.
+func (t Task) IsDirect() bool {
+	return t.ProtocolVersion == 3 || (t.ProtocolVersion == 0 && t.DispatchState != "")
+}
+
+// ReceiptID is stable across executions of the same task.
+func (t Task) ReceiptID() uuid.UUID {
+	return uuid.NewSHA1(t.ID, []byte("domain-receipt-v3:"+t.InputDigest))
+}
+
 func (t Task) Notice() Notice {
-	return Notice{ContractVersion: t.ContractVersion, EffectTarget: t.EffectTarget, TaskID: t.ID, DispatchGeneration: t.DispatchGeneration, Version: t.ProtocolVersion, SemanticKey: t.SemanticKey, InputDigest: t.InputDigest, Trace: json.RawMessage(t.Trace)}
+	version := t.ProtocolVersion
+	if t.IsDirect() {
+		version = 3
+	}
+	return Notice{ContractVersion: t.ContractVersion, EffectTarget: t.EffectTarget, TaskID: t.ID, DispatchGeneration: t.DispatchGeneration, Version: version, SemanticKey: t.SemanticKey, InputDigest: t.InputDigest, Trace: json.RawMessage(t.Trace)}
 }
 
 func (n Notice) validWire() bool {

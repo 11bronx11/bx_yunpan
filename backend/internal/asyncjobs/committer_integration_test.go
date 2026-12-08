@@ -25,7 +25,7 @@ import (
 func expiryBatch(t *testing.T) (*Committer, []asynccontrol.Notice, uuid.UUID) {
 	t.Helper()
 	biz := testdb.Business(t)
-	s := asynccontrol.New(testdb.LegacyControl(t))
+	s := asynccontrol.NewLegacy(testdb.LegacyControl(t))
 	owner := uuid.New()
 	u := identity.User{ID: owner, Username: owner.String(), UsernameNormalized: owner.String(), PasswordHash: "fixture", Status: 1, QuotaBytes: 10000}
 	if err := biz.Create(&u).Error; err != nil {

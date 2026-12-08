@@ -25,7 +25,7 @@ type summaryCheckpoint struct {
 // level, position and exact input text. Generations share completed nodes, while
 // an explicit new task or changed input never borrows a previous summary.
 func (c *Computer) summarizeTask(ctx context.Context, parts []string, t asynccontrol.Task, in aiprotocol.Input) (ai.Insight, []string, error) {
-	if t.ProtocolVersion == 3 {
+	if t.IsDirect() {
 		return c.summarizeDirect(ctx, parts, t, in)
 	}
 	return c.summarizeParts(ctx, parts, func(ctx context.Context, level, index int, text string) (ai.Insight, error) {

@@ -146,6 +146,11 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 	if m.command == "down-one" && (version == legacyVersion || (legacy && version <= baselineVersion)) {
 		return version, false, errors.New("this business schema was created with a different set of migration files")
 	}
+	if m.command == "up" && (version == 6 || version == baselineVersion || version == legacyVersion) {
+		if err := alignSchema(db, "business"); err != nil {
+			return version, false, err
+		}
+	}
 	if version == legacyVersion {
 		if err := m.SetVersion(baselineVersion, false); err != nil {
 			return version, false, err
@@ -157,41 +162,42 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 
 func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool, error) {
 	baselineVersion, legacyVersion := 3, 7
-	currentQuery := `SELECT EXISTS (SELECT 1 FROM pg_constraint
-		WHERE conrelid='control_settings'::regclass AND conname='control_settings_protocol_check')`
-	validQuery := `SELECT EXISTS (SELECT 1 FROM control_settings WHERE key='coordination_protocol' AND value='v3')
-		AND NOT EXISTS (SELECT 1 FROM tasks WHERE protocol_version<>3)`
+	baselineMarker := `to_regclass(format('%I.control_settings', current_schema())) IS NULL
+		OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(format('%I.control_settings', current_schema()))
+			AND conname='control_settings_protocol_check')`
+	finalMarker := `EXISTS (SELECT 1 FROM pg_attribute
+		WHERE attrelid=to_regclass(format('%I.ai_job_task_links', current_schema()))
+		  AND attname='completion_refs' AND NOT attisdropped)`
 	if m.lane == "ai" {
 		baselineVersion, legacyVersion = 5, 13
-		currentQuery = `SELECT to_regprocedure(format('%I.fence_ai_publication_writer()', current_schema())) IS NOT NULL`
-		validQuery = `SELECT NOT EXISTS (SELECT 1 FROM ai_objects WHERE writer_protocol<>3)`
+		baselineMarker = `to_regclass(format('%I.ai_migration_runs', current_schema())) IS NULL`
+		finalMarker = `to_regclass(format('%I.ai_summary_nodes', current_schema())) IS NOT NULL
+			AND to_regclass(format('%I.ai_read_versions', current_schema())) IS NOT NULL`
 	}
-	var current bool
-	if err := db.QueryRow(currentQuery).Scan(&current); err != nil {
+	var baseline, final bool
+	if err := db.QueryRow("SELECT "+baselineMarker+", "+finalMarker).Scan(&baseline, &final); err != nil {
 		return version, false, err
 	}
-	if current {
-		return version, false, nil
-	}
-	if version != legacyVersion && version != baselineVersion {
+	partial := baseline && version >= 1 && version < baselineVersion
+	if !partial && !(final && (version == baselineVersion || version == legacyVersion)) {
 		return version, false, fmt.Errorf("upgrade the %s database to its final schema with the matching release first", m.lane)
 	}
 	if m.command == "down-one" {
-		return version, false, fmt.Errorf("the %s database was created with a different set of migration files", m.lane)
+		if !baseline || version > baselineVersion {
+			return version, false, fmt.Errorf("the %s database was created with a different set of migration files", m.lane)
+		}
+		return version, false, nil
 	}
-	var valid bool
-	if err := db.QueryRow(validQuery).Scan(&valid); err != nil {
+	if err := alignSchema(db, m.lane); err != nil {
 		return version, false, err
-	}
-	if !valid {
-		return version, false, fmt.Errorf("the %s database still contains v1/v2 state; preserve it with the matching release", m.lane)
 	}
 	if version == legacyVersion {
 		if err := m.SetVersion(baselineVersion, false); err != nil {
 			return version, false, err
 		}
+		return baselineVersion, false, nil
 	}
-	return baselineVersion, false, nil
+	return version, false, nil
 }
 
 func env(name, fallback string) string {

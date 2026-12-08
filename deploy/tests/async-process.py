@@ -207,7 +207,7 @@ def main():
         assert bsql("SELECT version,dirty FROM schema_migrations") == "7|f"
         assert csql("SELECT version,dirty FROM schema_migrations") == "3|f"
         bsql(f'GRANT CONNECT ON DATABASE "{business}" TO "{reader}"; GRANT USAGE ON SCHEMA public TO "{reader}"; GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{reader}"; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO "{reader}";')
-        assert csql("SELECT value FROM control_settings WHERE key='coordination_protocol'") == "v3"
+        assert csql("SELECT to_regclass('control_settings') IS NULL") == "t"
         passed("MG-01-empty-and-idempotent-dual-migrations")
         for i, api_port in enumerate(api_ports):
             start("api", "api-" + str(i), HTTP_ADDR=f"127.0.0.1:{api_port}", ASYNC_CONTROL_DSN="", RABBITMQ_URL="amqp://127.0.0.1:1/")
@@ -358,17 +358,17 @@ COMMIT;""")
         assert "quota_mismatches|0" in snapshot and "reference_mismatches|0" in snapshot and "bad_completed_sessions|0" in snapshot, snapshot
         passed("INV-06-07-08-single-snapshot-reconciliation", snapshot=snapshot)
         tasks = json.loads(csql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT id,kind,effect_target,semantic_key,state,outcome,input_digest FROM tasks) x"))
-        receipts = json.loads(bsql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT task_id,semantic_key,input_digest,protocol_version,outcome FROM async_commit_receipts) x"))
+        receipts = json.loads(bsql("SELECT COALESCE(json_agg(x),'[]'::json) FROM (SELECT task_id,semantic_key,input_digest,effect_kind,outcome FROM async_commit_receipts) x"))
         by_task, by_receipt = {t["semantic_key"]: t for t in tasks}, {r["semantic_key"]: r for r in receipts}
         for receipt in receipts:
             task = by_task[receipt["semantic_key"]]
-            assert receipt["task_id"] == task["id"] and receipt["protocol_version"] == 3 and receipt["input_digest"] == task["input_digest"]
+            assert receipt["task_id"] == task["id"] and receipt["effect_kind"] == task["kind"] and receipt["input_digest"] == task["input_digest"]
             assert task["state"] == "done" and task["outcome"] == receipt["outcome"]
         terminal = {"done"}
         assert all(t["semantic_key"] in by_receipt for t in tasks if t["state"] in terminal and t["effect_target"] == "core")
         checks.write_json(output / "quiescent-cross-db.json", {"tasks": tasks, "receipts": receipts, "mismatches": 0})
         passed("INV-05-quiescent-result-receipt-reconciliation", receipts=len(receipts), mismatches=0)
-        checks.write_json(output / "control-summary.json", {"states": csql("SELECT kind,state,count(*),max(attempts) FROM tasks GROUP BY kind,state ORDER BY kind,state"), "quarantine": csql("SELECT count(*) FROM quarantines"), "protocol": csql("SELECT value FROM control_settings WHERE key='coordination_protocol'")})
+        checks.write_json(output / "control-summary.json", {"states": csql("SELECT kind,state,count(*),max(attempts) FROM tasks GROUP BY kind,state ORDER BY kind,state"), "quarantine": csql("SELECT count(*) FROM quarantines")})
         checks.write_json(output / "summary.json", {"status": "PASS", "cases": len(cases), "browser_marker": (output / "browser-complete.json").exists()})
         return 0
     except Exception as error:

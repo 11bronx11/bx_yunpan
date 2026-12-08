@@ -63,7 +63,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("search_path", schema+",public")
-		q.Set("options", "-c bx.coordination_protocol=v3")
+
 		u.RawQuery = q.Encode()
 		t.Setenv(key, u.String())
 		scoped, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
@@ -104,7 +104,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 			}
 			rq := ru.Query()
 			rq.Set("search_path", schema+",public")
-			rq.Set("options", "-c bx.coordination_protocol=v3")
+
 			ru.RawQuery = rq.Encode()
 			t.Setenv("TEST_POSTGRES_READONLY_DSN", ru.String())
 			reader := ru.User.Username()

@@ -11,7 +11,6 @@ import (
 )
 
 type Object struct {
-	WriterProtocol                                                                int
 	ObjectID                                                                      uuid.UUID
 	ContentGeneration                                                             int64
 	ContentHash                                                                   string
@@ -42,7 +41,6 @@ type Artifact struct {
 func (Artifact) TableName() string { return "ai_artifact_manifests" }
 
 type Receipt struct {
-	ProtocolVersion                                              int
 	ObjectID                                                     *uuid.UUID
 	ContentGeneration                                            int64
 	ContractVersion                                              int

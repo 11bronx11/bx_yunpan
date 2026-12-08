@@ -13,11 +13,7 @@ import (
 
 func directStore(t *testing.T) *Store {
 	t.Helper()
-	s, _ := testStore(t)
-	s.ProtocolVersion = 3
-	if e := s.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; e != nil {
-		t.Fatal(e)
-	}
+	s, _ := schemaStore(t, "../../control-migrations", true)
 	return s
 }
 
@@ -74,8 +70,9 @@ func TestDirectPublicationRacesAndNoLegacyTables(t *testing.T) {
 	s := directStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"results", "executions", "task_continuations", "task_deliveries"} {
-		if e := s.DB.Exec("ALTER TABLE " + name + " RENAME TO legacy_" + name).Error; e != nil {
-			t.Fatal(e)
+		var absent bool
+		if e := s.DB.Raw("SELECT to_regclass(?) IS NULL", name).Scan(&absent).Error; e != nil || !absent {
+			t.Fatalf("unexpected table %s: %v", name, e)
 		}
 	}
 	task, e := s.Ensure(ctx, spec("direct-races"), "event:test")
@@ -160,11 +157,11 @@ func TestDirectSchemaRunsTasks(t *testing.T) {
 	s := New(testdb.Control(t))
 	s.ProtocolVersion = 3
 	ctx := context.Background()
-	if e := s.CheckProtocol(ctx); e != nil {
+	if e := s.CheckSchema(ctx); e != nil {
 		t.Fatal(e)
 	}
 	var count int64
-	if e := s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 10 {
+	if e := s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 9 {
 		t.Fatal("control table count", count, e)
 	}
 	task, e := s.Ensure(ctx, spec("new-task"), "contract-test")

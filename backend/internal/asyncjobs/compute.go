@@ -185,7 +185,7 @@ func (c *Computer) Compute(ctx context.Context, t asynccontrol.Task) (asyncproto
 }
 
 func (c *Computer) recordOutput(ctx context.Context, t asynccontrol.Task, bucket, key string) error {
-	if t.ProtocolVersion == 3 {
+	if t.IsDirect() {
 		return nil
 	}
 	return c.Control.RecordOutput(ctx, t, bucket, key)

@@ -42,9 +42,6 @@ func OpenAI(ctx context.Context, cfg config.Config, role string) (*gorm.DB, *sql
 	if role == "ai-committer" {
 		dsn = cfg.AISplit.CommitDSN
 	}
-	if role != "ai-query" {
-		dsn = ProtocolDSN(dsn, 3)
-	}
 	db, sqlDB, err := OpenRoleDB(ctx, cfg, dsn, role == "ai-query")
 	if err != nil {
 		return nil, nil, err

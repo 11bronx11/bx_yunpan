@@ -22,13 +22,7 @@ import (
 func TestDeadLetterRecoveryWithSingleConnection(t *testing.T) {
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprintf("v%d", protocol), func(t *testing.T) {
-			s, _ := testStore(t)
-			if protocol == 3 {
-				s.ProtocolVersion = 3
-				if err := s.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-					t.Fatal(err)
-				}
-			}
+			s := testStoreForProtocol(t, protocol)
 			task, err := s.Ensure(context.Background(), spec("dead-single-connection"), "test")
 			if err != nil {
 				t.Fatal(err)
@@ -140,7 +134,7 @@ func faultControlPool(t *testing.T, s *Store, address string) *gorm.DB {
 	}
 	q := u.Query()
 	q.Set("search_path", schema)
-	q.Set("options", "-c bx.coordination_protocol=v3")
+
 	q.Set("connect_timeout", "1")
 	u.RawQuery = q.Encode()
 	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -170,11 +164,7 @@ func awaitDirectTask(t *testing.T, ctx context.Context, s *Store, task Task, sta
 }
 
 func TestDirectRealWorkersRetryWithoutRepeatingCommittedEffects(t *testing.T) {
-	s, business := testStore(t)
-	s.ProtocolVersion = 3
-	if err := s.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-		t.Fatal(err)
-	}
+	s, business := schemaStore(t, "../../control-migrations", true)
 	if err := business.Exec("CREATE TABLE direct_effects(task_id uuid PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +255,7 @@ func TestDirectCriticalPoolSurvivesOrdinaryPoolExhaustion(t *testing.T) {
 }
 
 func TestDirectControlConnectionCutAfterDomainCommit(t *testing.T) {
-	base, business := testStore(t)
-	base.ProtocolVersion = 3
-	if err := base.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-		t.Fatal(err)
-	}
+	base, business := schemaStore(t, "../../control-migrations", true)
 	if err := business.Exec("CREATE TABLE direct_effects(task_id uuid PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}

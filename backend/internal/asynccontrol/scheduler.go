@@ -50,7 +50,7 @@ func (s *Store) Reserve(ctx context.Context, queue string, leader ...uuid.UUID) 
 }
 
 func (s *Store) Published(ctx context.Context, t Task, cause error) error {
-	if t.ProtocolVersion == 3 {
+	if t.IsDirect() {
 		return s.publishedDirect(ctx, t, cause)
 	}
 	if t.DeliveryToken == nil {

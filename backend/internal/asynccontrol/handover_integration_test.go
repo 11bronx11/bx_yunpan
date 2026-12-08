@@ -22,7 +22,7 @@ func TestLegacyDrainSingleActiveQuorumPreservesProofBeforeAck(t *testing.T) {
 
 func testLegacyDrainPersistsProofBeforeAckAndResumes(t *testing.T, singleActive bool) {
 	t.Helper()
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	b := testBroker(t)
 	ctx := context.Background()
 	task, err := s.Ensure(ctx, spec("legacy-drain"), "source")
@@ -109,7 +109,7 @@ func testLegacyDrainPersistsProofBeforeAckAndResumes(t *testing.T, singleActive 
 }
 
 func TestDatabaseFenceRejectsOldWriters(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	task, err := s.Ensure(context.Background(), spec("writer-fence"), "source")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestDatabaseFenceRejectsOldWriters(t *testing.T) {
 }
 
 func TestUnrecognizedLegacyMessageRetainsOriginalBytes(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	raw := []byte{0, 255, '{', 'x'}
 	if err := s.TransferMessage(context.Background(), "old.work", raw); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestUnrecognizedLegacyMessageRetainsOriginalBytes(t *testing.T) {
 }
 
 func TestEarlyNoticeRetainsDueDeliveryAndImmutableCheckpoint(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	sp := spec("early-notice")
 	sp.NotBefore = time.Now().Add(time.Hour)
@@ -191,7 +191,7 @@ func TestEarlyNoticeRetainsDueDeliveryAndImmutableCheckpoint(t *testing.T) {
 }
 
 func TestHandoverRetainsCheckpointStopsAndConsumedBudgets(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	first, err := s.Ensure(ctx, spec("handover-computed"), "legacy")
 	if err != nil {
@@ -264,7 +264,7 @@ func TestHandoverRetainsCheckpointStopsAndConsumedBudgets(t *testing.T) {
 }
 
 func TestHandoverRefusesLiveLegacyExecution(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	task, err := s.Ensure(ctx, spec("live-old"), "legacy")
 	if err != nil {
@@ -283,7 +283,7 @@ func TestHandoverRefusesLiveLegacyExecution(t *testing.T) {
 }
 
 func TestHandoverDoesNotRenewExhaustedRecoveryBudget(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	task, err := s.Ensure(ctx, spec("old-recovery-exhausted"), "legacy")
 	if err != nil {
@@ -314,7 +314,7 @@ func TestHandoverDoesNotRenewExhaustedRecoveryBudget(t *testing.T) {
 }
 
 func TestPublishConfirmLossRetainsDeliveryIdentity(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	task, err := s.Ensure(ctx, spec("confirm-loss"), "source")
 	if err != nil {
@@ -351,7 +351,7 @@ func TestPublishConfirmLossRetainsDeliveryIdentity(t *testing.T) {
 }
 
 func TestLastCommitCrashGetsReceiptOnlyReconciliation(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	task, err := s.Ensure(ctx, spec("last-commit"), "source")
 	if err != nil {

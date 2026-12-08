@@ -18,6 +18,20 @@ import (
 
 func testStore(t *testing.T) (*Store, *gorm.DB) {
 	t.Helper()
+	return schemaStore(t, testdb.LegacyMigrations(t, "control-migrations"), false)
+}
+
+func testStoreForProtocol(t *testing.T, protocol int) *Store {
+	t.Helper()
+	if protocol == 3 {
+		return directStore(t)
+	}
+	s, _ := testStore(t)
+	return s
+}
+
+func schemaStore(t *testing.T, migrations string, direct bool) (*Store, *gorm.DB) {
+	t.Helper()
 	dsn := os.Getenv("TEST_CONTROL_POSTGRES_DSN")
 	bizDSN := os.Getenv("TEST_POSTGRES_DSN")
 	if dsn == "" || bizDSN == "" {
@@ -44,11 +58,16 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 	for _, d := range []*gorm.DB{db, biz} {
 		sql, _ := d.DB()
 		sql.SetMaxOpenConns(1)
-		if err := d.Exec(`SET search_path TO "` + schema + `"; SET bx.coordination_protocol='v2'`).Error; err != nil {
+		if err := d.Exec(`SET search_path TO "` + schema + `"`).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	paths, err := filepath.Glob(filepath.Join(testdb.LegacyMigrations(t, "control-migrations"), "*.up.sql"))
+	if !direct {
+		if err := db.Exec("SET bx.coordination_protocol='v2'").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths, err := filepath.Glob(filepath.Join(migrations, "*.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +90,9 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 		}
 	})
 	s := New(db)
+	if !direct {
+		s = NewLegacy(db)
+	}
 	s.RetryBase = time.Millisecond
 	return s, biz
 }
@@ -244,11 +266,7 @@ func TestRelaySafeWatermarkAndAtomicTakeover(t *testing.T) {
 }
 
 func TestDirectRelaySafeWatermarkAndAtomicTakeover(t *testing.T) {
-	s, biz := testStore(t)
-	s.ProtocolVersion = 3
-	if err := s.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-		t.Fatal(err)
-	}
+	s, biz := schemaStore(t, "../../control-migrations", true)
 	testRelaySafeWatermarkAndAtomicTakeover(t, s, biz)
 }
 

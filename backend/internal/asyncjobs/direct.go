@@ -15,7 +15,6 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ownerepoch"
 	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
 	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -53,7 +52,7 @@ func (c *Committer) Lookup(ctx context.Context, t asynccontrol.Task) (asynccontr
 	if q.RowsAffected == 0 {
 		return asynccontrol.Completion{}, false, nil
 	}
-	if row.InputDigest != t.InputDigest || row.ProtocolVersion != 3 || row.TaskID == nil || *row.TaskID != t.ID || row.EffectKind != t.Kind {
+	if row.InputDigest != t.InputDigest || row.ResultID != t.ReceiptID() || row.TaskID == nil || *row.TaskID != t.ID || row.EffectKind != t.Kind {
 		return asynccontrol.Completion{}, false, asynccontrol.ErrConflict
 	}
 	return coreCompletion(t, row.Outcome), true, nil
@@ -66,7 +65,7 @@ func coreCompletion(t asynccontrol.Task, outcome string) asynccontrol.Completion
 func (c *Committer) ApplyDirect(ctx context.Context, t asynccontrol.Task, out asyncprotocol.Output) (asynccontrol.Completion, *time.Time, error) {
 	started := time.Now()
 	defer func() { c.Control.CommitCalls.Add(1); c.Control.CommitNanos.Add(uint64(time.Since(started))) }()
-	if t.ProtocolVersion != 3 || t.Phase == "reconcile" {
+	if !t.IsDirect() || t.Phase == "reconcile" {
 		return asynccontrol.Completion{}, nil, asynccontrol.ErrInvalid
 	}
 	digest, _, err := asynccontrol.Digest(t.Input)
@@ -81,7 +80,7 @@ func (c *Committer) ApplyDirect(ctx context.Context, t asynccontrol.Task, out as
 		out.Convergence = true
 		out.Error = "upload.async_exhausted"
 	}
-	identity := commitIdentity{ID: uuid.NewSHA1(t.ID, []byte("domain-receipt-v3:"+t.InputDigest)), InputDigest: t.InputDigest, Digest: t.InputDigest}
+	identity := commitIdentity{ID: t.ReceiptID(), InputDigest: t.InputDigest, Digest: t.InputDigest}
 	bounded, cancel := context.WithTimeout(ownerepoch.Background(ctx), c.timeout())
 	defer cancel()
 	var decision asyncprotocol.Decision

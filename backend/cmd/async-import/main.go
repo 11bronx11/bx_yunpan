@@ -34,7 +34,7 @@ func main() {
 	if legacy > 0 && os.Getenv("ASYNC_LEGACY_WRITERS_STOPPED") != "true" {
 		fail(fmt.Errorf("stop legacy API, relays and workers before setting ASYNC_LEGACY_WRITERS_STOPPED=true"))
 	}
-	s := asynccontrol.New(deps.Control)
+	s := asynccontrol.NewLegacy(deps.Control)
 	s.MaxAttempts = cfg.Async.MaxAttempts
 	s.MaxDispatches = cfg.Async.MaxDispatches
 	for k, d := range s.Registry {

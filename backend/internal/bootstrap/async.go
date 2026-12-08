@@ -32,7 +32,6 @@ import (
 
 func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.Store {
 	s := asynccontrol.New(deps.Control)
-	s.ProtocolVersion = 3
 	s.PlanAbandoned = asyncjobs.AbandonedOutputs(cfg.Async.OutputSafety)
 	s.Critical = deps.Critical
 	s.MaxAttempts = cfg.Async.MaxAttempts
@@ -71,7 +70,7 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 	}
 	defer deps.Close()
 	s := asyncStore(deps, cfg)
-	if err := s.CheckProtocol(ctx); err != nil {
+	if err := s.CheckSchema(ctx); err != nil {
 		return err
 	}
 	broker := asynccontrol.NewBroker(cfg.TaskQueue.URL, cfg.Async.BrokerPrefix)

@@ -10,6 +10,4 @@ DROP TABLE relay_positions;
 
 DROP TABLE module_leases;
 
-DROP TABLE control_settings;
-
 COMMIT;

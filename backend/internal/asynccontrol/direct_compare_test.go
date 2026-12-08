@@ -46,11 +46,7 @@ func TestDirectControlReadWriteComparison(t *testing.T) {
 	ctx := context.Background()
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprint(protocol), func(t *testing.T) {
-			s, _ := testStore(t)
-			s.ProtocolVersion = protocol
-			if e := s.DB.Exec(fmt.Sprintf("SET bx.coordination_protocol='v%d'", protocol)).Error; e != nil {
-				t.Fatal(e)
-			}
+			s := testStoreForProtocol(t, protocol)
 			for _, kind := range []string{"upload.expire", "multipart.complete", "upload.verify", "canonical.ensure", "thumbnail", "ai.text.build", "ai.project.text"} {
 				if _, ok := s.Registry[kind]; !ok {
 					s.Registry[kind] = Definition{Kind: kind, Queue: "ai-content", EffectTarget: EffectAI, Timeout: time.Minute, Lifetime: time.Hour}

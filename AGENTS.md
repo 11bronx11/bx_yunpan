@@ -4,7 +4,7 @@ BX YunPan：React 18 + Go（Gin）的私有云盘，带分片上传、秒传、�
 
 ## 先知道这几件事
 
-- 异步执行使用独立控制 PG、RabbitMQ 和 v3 worker。空库迁移完成后即可启动。2026-11-16 的异步与 AI 施工说明记录旧版本。
+- 异步执行使用独立控制 PG、RabbitMQ 和 worker。空库迁移完成后即可启动。2026-11-16 的异步与 AI 施工说明记录旧版本。
 - **`docs/` 默认被 `.gitignore` 忽略**，只有白名单里的文件入库；`artifacts/` 整个忽略。新文档要入库，得在 `.gitignore` 加一行 `!docs/<文件名>`。
 - **仓库里没有 CI 配置**（无 `.github/`），格式化、vet、测试都靠本地跑。
 - 写验证报告的惯例：只写实际执行过的结果。单机 smoke、fake provider、静态检查不写成容量或高可用结论。
@@ -42,7 +42,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-初始迁移分为业务库 `backend/migrations`（1–7）、控制库 `backend/control-migrations`（1–3）和 AI 库 `backend/ai-migrations`（1–5）。空库直接执行相应的 `up`。既有业务库 39 和已运行 v3 的控制库 7、AI 库 13 使用 `up` 对齐迁移版本，保留历史表与数据。
+初始迁移分为业务库 `backend/migrations`（1–7）、控制库 `backend/control-migrations`（1–3）和 AI 库 `backend/ai-migrations`（1–5）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version

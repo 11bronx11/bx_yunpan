@@ -14,7 +14,7 @@ import (
 
 func TestEventRetentionRequiresAcceptedPosition(t *testing.T) {
 	biz := testdb.Business(t)
-	s := asynccontrol.New(testdb.LegacyControl(t))
+	s := asynccontrol.NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		if err := outbox.Add(biz, "file", uuid.New(), outbox.EventFileCreated, map[string]string{"fixture": "retention"}); err != nil {

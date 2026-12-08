@@ -245,7 +245,7 @@ func (c *Computer) ComputeValue(ctx context.Context, t asynccontrol.Task) (value
 		data = in
 		count = 1
 	case "ai.project.text", "ai.project.vector":
-		if t.ProtocolVersion == 3 {
+		if t.IsDirect() {
 			if c.ProjectDirect == nil {
 				return nil, errors.New("projection.unavailable")
 			}

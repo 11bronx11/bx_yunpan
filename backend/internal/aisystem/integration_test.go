@@ -46,8 +46,13 @@ func schemaDatabases(t *testing.T, root, protocol string) (*gorm.DB, *asynccontr
 		if err := db.Exec("CREATE SCHEMA " + schema).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Exec("SET search_path TO " + schema + ", public; SET bx.coordination_protocol='" + protocol + "'; SET bx.ai_protocol='" + protocol + "'").Error; err != nil {
+		if err := db.Exec("SET search_path TO " + schema + ", public").Error; err != nil {
 			t.Fatal(err)
+		}
+		if protocol == "v2" {
+			if err := db.Exec("SET bx.coordination_protocol='v2'; SET bx.ai_protocol='v2'").Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 		paths, _ := filepath.Glob(filepath.Join(root, dir, "*.up.sql"))
 		sort.Strings(paths)
@@ -64,7 +69,11 @@ func schemaDatabases(t *testing.T, root, protocol string) (*gorm.DB, *asynccontr
 		return db
 	}
 	db := open(aiDSN, "ai-migrations")
-	store := asynccontrol.New(open(ctrlDSN, "control-migrations"))
+	control := open(ctrlDSN, "control-migrations")
+	store := asynccontrol.New(control)
+	if protocol == "v2" {
+		store = asynccontrol.NewLegacy(control)
+	}
 	Register(store.Registry)
 	p := &Planner{}
 	store.PlanContinuations = p.Continuations

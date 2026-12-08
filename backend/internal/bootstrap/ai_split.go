@@ -195,14 +195,14 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 	}
 	controlCfg := cfg
 	controlCfg.Postgres.MaxOpenConns = cfg.Async.ControlMaxOpen
-	ctrl, ctrlSQL, err := dependencies.OpenRoleDB(ctx, controlCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, 3), false)
+	ctrl, ctrlSQL, err := dependencies.OpenRoleDB(ctx, controlCfg, cfg.Async.ControlDSN, false)
 	if err != nil {
 		return err
 	}
 	defer ctrlSQL.Close()
 	criticalCfg := cfg
 	criticalCfg.Postgres.MaxOpenConns = cfg.Async.CriticalMaxOpen
-	critical, criticalSQL, err := dependencies.OpenRoleDB(ctx, criticalCfg, dependencies.ProtocolDSN(cfg.Async.ControlDSN, 3), false)
+	critical, criticalSQL, err := dependencies.OpenRoleDB(ctx, criticalCfg, cfg.Async.ControlDSN, false)
 	if err != nil {
 		return err
 	}
@@ -221,7 +221,7 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 		return err
 	}
 	defer stopMonitor()
-	if err := store.CheckProtocol(ctx); err != nil {
+	if err := store.CheckSchema(ctx); err != nil {
 		return err
 	}
 	parserTarget := cfg.Parser.Target

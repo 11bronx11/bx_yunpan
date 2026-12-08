@@ -182,7 +182,7 @@ func TestDirectAIWinnerReceiptAndAtomicRollback(t *testing.T) {
 	if e = db.Where("task_id=?", task.ID).Take(&legacy).Error; e != nil {
 		t.Fatal(e)
 	}
-	legacy.ResultID, legacy.ProtocolVersion = uuid.New(), 2
+	legacy.ResultID, legacy.ObjectID = uuid.New(), nil
 	if e = db.Create(&legacy).Error; e != nil {
 		t.Fatal(e)
 	}
@@ -214,12 +214,7 @@ func TestDirectAISupersededAndTombstone(t *testing.T) {
 	if e != nil || c.Outcome != asynccontrol.Superseded {
 		t.Fatal("tombstone resurrected", c.Outcome, e)
 	}
-	if e = db.Exec("SET bx.ai_protocol='v2'").Error; e != nil {
-		t.Fatal(e)
-	}
-	if e = db.Model(&Object{}).Where("object_id=?", in.Intent.ObjectID).Update("desired_source_seq", 100).Error; e == nil {
-		t.Fatal("legacy AI writer crossed fence")
-	}
+
 }
 
 func TestDirectAICompletionRegistersChildrenAndJobRefs(t *testing.T) {

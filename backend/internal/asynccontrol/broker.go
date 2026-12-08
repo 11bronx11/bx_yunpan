@@ -11,7 +11,6 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-// The v2 topology is intentionally disjoint from all legacy work/TTL queues.
 // RabbitMQ transports notifications; it owns no business retry timer.
 type Broker struct {
 	URL      string
@@ -28,7 +27,7 @@ type Broker struct {
 }
 
 func NewBroker(url string, prefix ...string) *Broker {
-	p := "bx.async.v2"
+	p := "bx.async.v3"
 	if len(prefix) > 0 && prefix[0] != "" {
 		p = prefix[0]
 	}

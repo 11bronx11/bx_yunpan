@@ -61,7 +61,7 @@ func testBroker(t *testing.T) *Broker {
 }
 
 func TestTwoWorkersDuplicateDeliveryAndReceiptReplay(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	b := testBroker(t)
 	s.Lease = 3 * time.Second
 	s.RetryBase = time.Millisecond
@@ -114,7 +114,7 @@ func TestTwoWorkersDuplicateDeliveryAndReceiptReplay(t *testing.T) {
 }
 
 func TestHealthSeparatesLiveFromDependencyReadiness(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	biz := testdb.Business(t)
 	b := testBroker(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

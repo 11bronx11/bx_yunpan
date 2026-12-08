@@ -28,13 +28,7 @@ func TestReserveDoesNotDependOnRecoverySweep(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("v%d/%s", protocol, name), func(t *testing.T) {
-				s, _ := testStore(t)
-				if protocol == 3 {
-					s.ProtocolVersion = 3
-					if err := s.DB.Exec("SET bx.coordination_protocol='v3'").Error; err != nil {
-						t.Fatal(err)
-					}
-				}
+				s := testStoreForProtocol(t, protocol)
 				task, err := s.Ensure(context.Background(), spec(name), "test")
 				if err != nil {
 					t.Fatal(err)
@@ -212,13 +206,7 @@ func TestDirectRecoveryBoundsBatchAndRotatesCategories(t *testing.T) {
 func TestSchedulerRejectsLostLeader(t *testing.T) {
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprint(protocol), func(t *testing.T) {
-			s, _ := testStore(t)
-			if protocol == 3 {
-				s.ProtocolVersion = 3
-				if err := s.DB.Exec("SET bx.coordination_protocol='v3'").Error; err != nil {
-					t.Fatal(err)
-				}
-			}
+			s := testStoreForProtocol(t, protocol)
 			old, ok, err := s.AcquireModule(context.Background(), schedulerModule, "old")
 			if err != nil || !ok {
 				t.Fatal(ok, err)
@@ -240,7 +228,11 @@ func TestSchedulerRejectsLostLeader(t *testing.T) {
 }
 
 func TestSchedulerRecoveryMigrationRoundTripKeepsTasks(t *testing.T) {
-	s := directStore(t)
+	s, _ := testStore(t)
+	s.ProtocolVersion = 3
+	if err := s.DB.Exec("SET bx.coordination_protocol='v3'").Error; err != nil {
+		t.Fatal(err)
+	}
 	task, err := s.Ensure(context.Background(), spec("migration-round-trip"), "test")
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +265,7 @@ func parallelSchedulerStore(t *testing.T) *Store {
 	}
 	q := u.Query()
 	q.Set("search_path", schema+",public")
-	q.Set("options", "-c bx.coordination_protocol=v3")
+
 	u.RawQuery = q.Encode()
 	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {

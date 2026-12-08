@@ -53,7 +53,7 @@ func directFaultDSN(t *testing.T, db *gorm.DB, key, application string) string {
 	}
 	q := u.Query()
 	q.Set("search_path", schema+",public")
-	q.Set("options", "-c bx.coordination_protocol=v3 -c bx.ai_protocol=v3")
+
 	q.Set("application_name", application)
 	u.RawQuery = q.Encode()
 	return u.String()

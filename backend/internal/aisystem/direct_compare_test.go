@@ -42,15 +42,14 @@ func TestDirectAIReadWriteComparison(t *testing.T) {
 	ctx := context.Background()
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprint(protocol), func(t *testing.T) {
-			db, s := databases(t)
-			s.ProtocolVersion = protocol
+			var db *gorm.DB
+			var s *asynccontrol.Store
+			if protocol == 3 {
+				db, s = directDatabases(t)
+			} else {
+				db, s = databases(t)
+			}
 			s.PlanContinuations, s.PlanCompleted = nil, nil
-			if e := s.DB.Exec(fmt.Sprintf("SET bx.coordination_protocol='v%d'", protocol)).Error; e != nil {
-				t.Fatal(e)
-			}
-			if e := db.Exec(fmt.Sprintf("SET bx.ai_protocol='v%d'", protocol)).Error; e != nil {
-				t.Fatal(e)
-			}
 			provider := ai.NewProvider(config.AI{Provider: "fake", Dimension: 1024})
 			p := &Publisher{DB: db, Control: s}
 			computer := &Computer{DB: db, Embedding: provider, Summary: provider, SummaryCalls: 128}
@@ -59,11 +58,6 @@ func TestDirectAIReadWriteComparison(t *testing.T) {
 			for sample := range samples {
 				in := testInput()
 				seedObject(t, db, in)
-				if protocol == 3 {
-					if e := db.Model(&Object{}).Where("object_id=?", in.Intent.ObjectID).Update("writer_protocol", 3).Error; e != nil {
-						t.Fatal(e)
-					}
-				}
 				computer.Profile = in.Profile
 				for _, kind := range []string{"ai.source.prepare", "ai.text.build", "ai.embedding.generate", "ai.summary.generate"} {
 					beforeAI, beforeControl := aiPGMeasure(t, db), aiPGMeasure(t, s.DB)

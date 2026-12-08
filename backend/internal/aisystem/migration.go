@@ -255,7 +255,7 @@ func (m *Migrator) Enqueue(ctx context.Context, run uuid.UUID) (MigrationReport,
 			stopped = true
 		}
 		if stopped {
-			store := asynccontrol.New(m.Control)
+			store := asynccontrol.NewLegacy(m.Control)
 			Register(store.Registry)
 			for _, observer := range observers {
 				finish := aiprotocol.JobFinish{JobID: observer.JobID, OwnerID: observer.OwnerID, ObjectID: item.ObjectID, Status: "needs_attention", Outcomes: map[string]string{"legacy": "stopped_preserved"}}
@@ -348,7 +348,7 @@ func (m *Migrator) attachJobs(ctx context.Context, request uuid.UUID, observers 
 	if err != nil {
 		return err
 	}
-	store := asynccontrol.New(m.Control)
+	store := asynccontrol.NewLegacy(m.Control)
 	Register(store.Registry)
 	planner := &Planner{}
 	return m.Control.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -535,7 +535,7 @@ func (m *Migrator) handoffUnmappedJobs(ctx context.Context, run uuid.UUID) (bool
 	if err := m.Read.WithContext(ctx).Table("async_tasks").Select("id,owner_id,resource_id").Where("task_type='ai.reprocess' AND status IN ('pending','running','processing') AND id>?::uuid", cursor).Order("id").Limit(max(1, m.Batch)).Find(&jobs).Error; err != nil {
 		return false, err
 	}
-	store := asynccontrol.New(m.Control)
+	store := asynccontrol.NewLegacy(m.Control)
 	Register(store.Registry)
 	for _, job := range jobs {
 		var mapped int64

@@ -1,12 +1,5 @@
 BEGIN;
 
-CREATE TABLE control_settings (
-    key text NOT NULL,
-    value text NOT NULL,
-    CONSTRAINT control_settings_protocol_check CHECK (key <> 'coordination_protocol' OR value = 'v3'),
-    CONSTRAINT control_settings_pkey PRIMARY KEY (key)
-);
-
 CREATE TABLE module_leases (
     name text NOT NULL,
     holder text NOT NULL,
@@ -60,7 +53,5 @@ CREATE TABLE quarantines (
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT quarantines_pkey PRIMARY KEY (identity)
 );
-
-INSERT INTO control_settings(key, value) VALUES ('coordination_protocol', 'v3');
 
 COMMIT;

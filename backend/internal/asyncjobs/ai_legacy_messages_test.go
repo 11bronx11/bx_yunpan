@@ -74,7 +74,7 @@ func TestLegacyAIMessagesRequireDurableTransferBeforeACK(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := asynccontrol.New(testdb.LegacyControl(t))
+	store := asynccontrol.NewLegacy(testdb.LegacyControl(t))
 	if err := store.DB.Exec(`CREATE FUNCTION reject_transfer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture transfer failure'; END $$; CREATE TRIGGER reject_transfer BEFORE INSERT ON quarantines FOR EACH ROW EXECUTE FUNCTION reject_transfer()`).Error; err != nil {
 		t.Fatal(err)
 	}

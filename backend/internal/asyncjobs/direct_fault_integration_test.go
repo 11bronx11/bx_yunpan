@@ -72,7 +72,7 @@ func TestDirectCoreProcessSIGKILLPreservesQuotaAndReceipt(t *testing.T) {
 			controlURL, _ := url.Parse(os.Getenv("TEST_CONTROL_POSTGRES_DSN"))
 			q := controlURL.Query()
 			q.Set("search_path", controlSchema+",public")
-			q.Set("options", "-c bx.coordination_protocol=v3")
+
 			controlURL.RawQuery = q.Encode()
 			control, err := gorm.Open(postgres.Open(controlURL.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 			if err != nil {
@@ -80,9 +80,6 @@ func TestDirectCoreProcessSIGKILLPreservesQuotaAndReceipt(t *testing.T) {
 			}
 			cp, _ := control.DB()
 			defer cp.Close()
-			if err := control.Exec("UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-				t.Fatal(err)
-			}
 			c.Control = asynccontrol.New(control)
 			c.Control.ProtocolVersion = 3
 			task, err := c.Control.Ensure(ctx, asynccontrol.Spec{Kind: old.Kind, SemanticKey: "direct-crash:" + old.SemanticKey, OwnerKey: old.OwnerKey, ResourceKey: old.ResourceKey, ShardKey: old.ShardKey, Input: json.RawMessage(old.Input)}, "crash-fixture")

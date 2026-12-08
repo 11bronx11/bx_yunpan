@@ -62,7 +62,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("search_path", schema+",public")
-		q.Set("options", "-c bx.coordination_protocol=v3 -c bx.ai_protocol=v3")
+
 		u.RawQuery = q.Encode()
 		return u.String()
 	}

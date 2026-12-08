@@ -68,7 +68,7 @@ func FuzzDigestRoundTrip(f *testing.F) {
 }
 
 func TestConcurrentClaimsHaveOneExecution(t *testing.T) {
-	s := New(testdb.LegacyControl(t))
+	s := NewLegacy(testdb.LegacyControl(t))
 	ctx := context.Background()
 	if _, err := s.Ensure(ctx, spec("concurrent-claim"), "source"); err != nil {
 		t.Fatal(err)

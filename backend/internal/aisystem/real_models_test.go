@@ -22,11 +22,13 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai"
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
+	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	corepb "github.com/11bronx11/bx_yunpan/backend/internal/core/pb"
 	platformcache "github.com/11bronx11/bx_yunpan/backend/internal/platform/cache"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/serviceauth"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Optional bounded external-provider check: one vision, document embedding,
@@ -52,15 +54,12 @@ func realModelImagePipeline(t *testing.T, direct bool) {
 		cfg.VisionModel = model
 	}
 	provider := ai.NewProvider(cfg)
-	db, store := databases(t)
+	var db *gorm.DB
+	var store *asynccontrol.Store
 	if direct {
-		store.ProtocolVersion = 3
-		if err := store.DB.Exec("SET bx.coordination_protocol='v3'; UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'").Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Exec("SET bx.ai_protocol='v3'").Error; err != nil {
-			t.Fatal(err)
-		}
+		db, store = directDatabases(t)
+	} else {
+		db, store = databases(t)
 	}
 	in := testInput()
 	in.Intent.MediaType = "image/png"
@@ -105,11 +104,6 @@ func realModelImagePipeline(t *testing.T, direct bool) {
 	in.Intent.Size = int64(buf.Len())
 	in.Intent.ContentHash = aiprotocol.Hash(buf.Bytes())
 	seedObject(t, db, in)
-	if direct {
-		if err := db.Exec("UPDATE ai_objects SET writer_protocol=3").Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	object := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
 	defer object.Close()
 	file := &corepb.FileRef{FileId: uuid.NewString(), ObjectId: in.Intent.ObjectID.String(), ContentGeneration: 1, MimeType: "image/png", Name: "equipment.png"}

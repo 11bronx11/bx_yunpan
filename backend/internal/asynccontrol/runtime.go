@@ -328,7 +328,7 @@ func (s *Store) HandleDead(ctx context.Context, n Notice, raw []byte) error {
 		if q.Error != nil {
 			return q.Error
 		}
-		if q.RowsAffected == 0 || !n.validWire() || n.Version != t.ProtocolVersion || n.ContractVersion != t.ContractVersion || !n.matches(t) || n.DispatchGeneration != t.DispatchGeneration || Terminal(t.State) || t.State == Running {
+		if q.RowsAffected == 0 || !n.validWire() || n.Version != t.Notice().Version || n.ContractVersion != t.ContractVersion || !n.matches(t) || n.DispatchGeneration != t.DispatchGeneration || Terminal(t.State) || t.State == Running {
 			return nil
 		}
 		var now time.Time

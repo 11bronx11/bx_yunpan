@@ -16,11 +16,12 @@ import (
 func TestSchedulerRecoveryContinuesDuringBlockedPublication(t *testing.T) {
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprintf("v%d", protocol), func(t *testing.T) {
-			s, _ := testStore(t)
-			s.ProtocolVersion = protocol
+			s := testStoreForProtocol(t, protocol)
 			s.DB = faultControlPool(t, s, "")
-			if err := s.DB.Exec(fmt.Sprintf("SET bx.coordination_protocol='v%d'", protocol)).Error; err != nil {
-				t.Fatal(err)
+			if protocol == 2 {
+				if err := s.DB.Exec("SET bx.coordination_protocol='v2'").Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			s.Lease, s.RecoveryInterval = 3*time.Second, 20*time.Millisecond
 			b := testBroker(t)
@@ -70,11 +71,12 @@ func TestSchedulerRecoveryContinuesDuringBlockedPublication(t *testing.T) {
 func TestSchedulerExpiredLeaderLeavesTasksUnchanged(t *testing.T) {
 	for _, protocol := range []int{2, 3} {
 		t.Run(fmt.Sprintf("v%d", protocol), func(t *testing.T) {
-			s, _ := testStore(t)
-			s.ProtocolVersion = protocol
+			s := testStoreForProtocol(t, protocol)
 			s.DB = faultControlPool(t, s, "")
-			if err := s.DB.Exec(fmt.Sprintf("SET bx.coordination_protocol='v%d'", protocol)).Error; err != nil {
-				t.Fatal(err)
+			if protocol == 2 {
+				if err := s.DB.Exec("SET bx.coordination_protocol='v2'").Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			ctx := context.Background()
 			for _, key := range []string{"eligible", "expired"} {

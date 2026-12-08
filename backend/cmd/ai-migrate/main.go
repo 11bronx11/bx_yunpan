@@ -91,7 +91,7 @@ func run() error {
 		var report aisystem.MigrationReport
 		report, err = m.Handoff(ctx, id)
 		if err == nil && !report.HasMore {
-			err = asyncjobs.TransferLegacyAIMessages(ctx, cfg.TaskQueue.URL, asynccontrol.New(ctrl), cfg.Async.BrokerPrefix)
+			err = asyncjobs.TransferLegacyAIMessages(ctx, cfg.TaskQueue.URL, asynccontrol.NewLegacy(ctrl), cfg.Async.BrokerPrefix)
 			if err == nil {
 				err = m.MarkMessagesTransferred(ctx, id)
 			}

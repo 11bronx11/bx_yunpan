@@ -53,7 +53,7 @@ func (s *Store) claimDirect(ctx context.Context, n Notice) (t Task, claimed bool
 		if q.RowsAffected != 1 {
 			return ErrInvalid
 		}
-		if n.Version != 3 || !n.validWire() || !n.matches(t) || t.ProtocolVersion != 3 {
+		if n.Version != 3 || !n.validWire() || !n.matches(t) || !t.IsDirect() {
 			return ErrConflict
 		}
 		if Terminal(t.State) || n.DispatchGeneration != t.DispatchGeneration || t.State == Running {
@@ -106,7 +106,7 @@ func (s *Store) reserveDirect(ctx context.Context, queue string, leader ...uuid.
 		if err := schedulerFence(tx, leader); err != nil {
 			return err
 		}
-		q := tx.Raw(`SELECT * FROM tasks WHERE protocol_version=3 AND state='pending' AND queue=?
+		q := tx.Raw(`SELECT * FROM tasks WHERE state='pending' AND queue=?
  AND dispatch_not_before<=statement_timestamp() AND dispatches<max_dispatches
  AND ((phase='execute' AND deadline>statement_timestamp() AND attempts<max_attempts)
  OR (phase='reconcile' AND receipt_check_deadline>statement_timestamp() AND NOT receipt_check_claimed))
@@ -141,7 +141,7 @@ func (s *Store) publishedDirect(ctx context.Context, t Task, cause error) error 
 	return s.DB.WithContext(ctx).Exec(`UPDATE tasks SET dispatch_state=?,publish_token=NULL,publish_lease_until=NULL,
  publish_confirmed_at=CASE WHEN ?='confirmed' THEN clock_timestamp() ELSE publish_confirmed_at END,
  dispatch_not_before=clock_timestamp()+(?*interval '1 millisecond'),updated_at=clock_timestamp()
- WHERE id=? AND protocol_version=3 AND dispatch_generation=? AND publish_token=? AND dispatch_state='publishing'`, state, state, Backoff(t.Dispatches, s.RetryBase, s.RetryCap, 0).Milliseconds(), t.ID, t.DispatchGeneration, *t.DeliveryToken).Error
+ WHERE id=? AND dispatch_generation=? AND publish_token=? AND dispatch_state='publishing'`, state, state, Backoff(t.Dispatches, s.RetryBase, s.RetryCap, 0).Milliseconds(), t.ID, t.DispatchGeneration, *t.DeliveryToken).Error
 }
 
 func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) {
@@ -151,7 +151,7 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 			s.CompletionErrors.Add(1)
 		}
 	}()
-	if t.ProtocolVersion != 3 {
+	if !t.IsDirect() {
 		return ErrInvalid
 	}
 	if e := c.Validate(t); e != nil {
@@ -319,7 +319,7 @@ func (s *Store) recoverDirect(ctx context.Context, limit int, leader ...uuid.UUI
 				return err
 			}
 			var rows []Task
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("protocol_version=3").Where(group.where).Order(group.order).Limit(limit).Find(&rows).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where(group.where).Order(group.order).Limit(limit).Find(&rows).Error; err != nil {
 				return err
 			}
 			limit -= len(rows)

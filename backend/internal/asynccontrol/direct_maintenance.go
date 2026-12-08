@@ -10,7 +10,7 @@ import (
 func (s *Store) maintainDirect(ctx context.Context, limit int, retention time.Duration) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Exec(`UPDATE tasks SET input='{"archived":true}'::jsonb,trace='{}'::jsonb WHERE id IN (
- SELECT id FROM tasks WHERE protocol_version=3 AND state='done' AND updated_at<clock_timestamp()-(?*interval '1 millisecond') AND input<>'{"archived":true}'::jsonb ORDER BY updated_at LIMIT ?
+ SELECT id FROM tasks WHERE state='done' AND updated_at<clock_timestamp()-(?*interval '1 millisecond') AND input<>'{"archived":true}'::jsonb ORDER BY updated_at LIMIT ?
  )`, retention.Milliseconds(), limit).Error; e != nil {
 			return e
 		}

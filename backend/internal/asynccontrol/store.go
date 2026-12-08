@@ -36,7 +36,14 @@ type Store struct {
 }
 
 func New(db *gorm.DB) *Store {
-	return &Store{ProtocolVersion: 2, MaxAttempts: 12, MaxDispatches: 20, MaxRecoveries: 12, MaxResultSends: 20, DB: db, Registry: CoreRegistry(), Lease: 30 * time.Second, RecoveryInterval: time.Second, RecoveryBatch: 100, RetryBase: 5 * time.Second, RetryCap: 5 * time.Minute, CommitWindow: 24 * time.Hour}
+	return &Store{ProtocolVersion: 3, MaxAttempts: 12, MaxDispatches: 20, MaxRecoveries: 12, MaxResultSends: 20, DB: db, Registry: CoreRegistry(), Lease: 30 * time.Second, RecoveryInterval: time.Second, RecoveryBatch: 100, RetryBase: 5 * time.Second, RetryCap: 5 * time.Minute, CommitWindow: 24 * time.Hour}
+}
+
+// NewLegacy is for offline tools and fixtures using the original migrations.
+func NewLegacy(db *gorm.DB) *Store {
+	s := New(db)
+	s.ProtocolVersion = 2
+	return s
 }
 
 func (s *Store) Ensure(ctx context.Context, spec Spec, source string) (Task, error) {
@@ -106,7 +113,7 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 	}
 	create := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "semantic_key"}}, DoNothing: true})
 	if t.ProtocolVersion == 3 {
-		create = create.Omit("LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends")
+		create = create.Omit("ProtocolVersion", "LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends")
 	}
 	res := create.Create(&t)
 	if res.Error != nil {

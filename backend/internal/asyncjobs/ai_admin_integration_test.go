@@ -21,7 +21,7 @@ import (
 
 func TestAIRedoRenewsGrantAndRetainsStoppedBudget(t *testing.T) {
 	business, control := testdb.Business(t), testdb.LegacyControl(t)
-	s := asynccontrol.New(control)
+	s := asynccontrol.NewLegacy(control)
 	aisystem.Register(s.Registry)
 	ctx := context.Background()
 	public, private, err := ed25519.GenerateKey(rand.Reader)

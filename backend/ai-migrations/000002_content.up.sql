@@ -458,12 +458,4 @@ CREATE VIEW ai_published_vectors AS
 
 CREATE TRIGGER ai_child_fts BEFORE INSERT OR UPDATE OF content, heading_path ON ai_child_chunks FOR EACH ROW EXECUTE FUNCTION ai_child_fts_update();
 
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_content_versions FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_embedding_sets FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_sources FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
-CREATE TRIGGER ai_content_writer BEFORE INSERT OR UPDATE ON ai_summaries FOR EACH ROW EXECUTE FUNCTION fence_ai_content_writer();
-
 COMMIT;

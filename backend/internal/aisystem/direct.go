@@ -35,7 +35,7 @@ func (w *DirectWorker) Execute(ctx context.Context, t asynccontrol.Task) (asyncc
 }
 
 func receiptCompletion(t asynccontrol.Task, r Receipt) (asynccontrol.Completion, error) {
-	if r.ProtocolVersion != 3 || r.TaskID != t.ID || r.InputDigest != t.InputDigest || r.EffectKind != t.Kind || r.ContractVersion != t.ContractVersion {
+	if r.ResultID != t.ReceiptID() || r.TaskID != t.ID || r.InputDigest != t.InputDigest || r.EffectKind != t.Kind || r.ContractVersion != t.ContractVersion {
 		return asynccontrol.Completion{}, asynccontrol.ErrConflict
 	}
 	_, refs, e := asynccontrol.Digest(r.PublishedRefs)
@@ -48,7 +48,7 @@ func receiptCompletion(t asynccontrol.Task, r Receipt) (asynccontrol.Completion,
 
 func (p *Publisher) Lookup(ctx context.Context, t asynccontrol.Task) (asynccontrol.Completion, bool, error) {
 	var rows []Receipt
-	// Check all protocols: an unconverted legacy receipt must never look absent.
+	// Search by task identity so an incompatible receipt cannot look absent.
 	q := p.DB.WithContext(ctx).Where("task_id=?", t.ID).Limit(2).Find(&rows)
 	if q.Error != nil {
 		return asynccontrol.Completion{}, false, q.Error
@@ -66,7 +66,7 @@ func (p *Publisher) Lookup(ctx context.Context, t asynccontrol.Task) (asynccontr
 func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *ComputedValue) (c asynccontrol.Completion, err error) {
 	ctx, finishTrace := stageTrace(ctx, "ai.publish")
 	defer func() { finishTrace(err) }()
-	if t.ProtocolVersion != 3 || t.Phase == "reconcile" || v == nil {
+	if !t.IsDirect() || t.Phase == "reconcile" || v == nil {
 		return c, asynccontrol.ErrInvalid
 	}
 	in, err := decode[aiprotocol.Input](t.Input)
@@ -87,7 +87,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 			return c, asynccontrol.ErrInvalid
 		}
 		var pending int64
-		err = p.Control.DB.WithContext(ctx).Model(&asynccontrol.Task{}).Where("resource_key=? AND id<>? AND kind<>'ai.artifact.gc' AND (state<>'done' OR protocol_version<>3)", t.ResourceKey, t.ID).Count(&pending).Error
+		err = p.Control.DB.WithContext(ctx).Model(&asynccontrol.Task{}).Where("resource_key=? AND id<>? AND kind<>'ai.artifact.gc' AND state<>'done'", t.ResourceKey, t.ID).Count(&pending).Error
 		if err != nil {
 			return c, err
 		}
@@ -105,16 +105,13 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 			return e
 		}
 		if t.Kind == "ai.intent.apply" || t.Kind == "ai.object.tombstone" {
-			if e := tx.Exec(`INSERT INTO ai_objects(object_id,content_generation,content_hash,size,media_type,profile_id,profile_revision,writer_protocol) VALUES(?,?,?,?,?,?,?,3) ON CONFLICT DO NOTHING`, i.ObjectID, i.ContentGeneration, i.ContentHash, i.Size, i.MediaType, i.ProfileID, i.ProfileRevision).Error; e != nil {
+			if e := tx.Exec(`INSERT INTO ai_objects(object_id,content_generation,content_hash,size,media_type,profile_id,profile_revision) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, i.ObjectID, i.ContentGeneration, i.ContentHash, i.Size, i.MediaType, i.ProfileID, i.ProfileRevision).Error; e != nil {
 				return e
 			}
 		}
 		var o Object
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("object_id=? AND content_generation=?", i.ObjectID, i.ContentGeneration).Take(&o).Error; e != nil {
 			return e
-		}
-		if o.WriterProtocol != 3 {
-			return asynccontrol.ErrConflict
 		}
 		var prior []Receipt
 		q := tx.Where("task_id=?", t.ID).Limit(2).Find(&prior)
@@ -252,7 +249,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 			}
 		}
 		raw := jsonValue(refs)
-		r := Receipt{ProtocolVersion: 3, ObjectID: &i.ObjectID, ContentGeneration: i.ContentGeneration, ContractVersion: t.ContractVersion, ResultID: uuid.NewSHA1(t.ID, []byte("domain-receipt-v3:"+t.InputDigest)), TaskID: t.ID, Generation: t.Generation, InputDigest: t.InputDigest, ResultDigest: aiprotocol.Hash(raw), EffectKind: t.Kind, Outcome: outcome, PublishedRefs: raw, Revision: 1, CommittedAt: now}
+		r := Receipt{ObjectID: &i.ObjectID, ContentGeneration: i.ContentGeneration, ContractVersion: t.ContractVersion, ResultID: t.ReceiptID(), TaskID: t.ID, Generation: t.Generation, InputDigest: t.InputDigest, ResultDigest: aiprotocol.Hash(raw), EffectKind: t.Kind, Outcome: outcome, PublishedRefs: raw, Revision: 1, CommittedAt: now}
 		if e := tx.Create(&r).Error; e != nil {
 			return e
 		}
