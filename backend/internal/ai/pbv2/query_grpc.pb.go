@@ -23,6 +23,7 @@ const (
 	AIQueryService_Ask_FullMethodName               = "/yunpan.ai.v2.AIQueryService/Ask"
 	AIQueryService_BatchCapabilities_FullMethodName = "/yunpan.ai.v2.AIQueryService/BatchCapabilities"
 	AIQueryService_GetOverview_FullMethodName       = "/yunpan.ai.v2.AIQueryService/GetOverview"
+	AIQueryService_GetJob_FullMethodName            = "/yunpan.ai.v2.AIQueryService/GetJob"
 	AIQueryService_GetCacheDomain_FullMethodName    = "/yunpan.ai.v2.AIQueryService/GetCacheDomain"
 )
 
@@ -34,6 +35,7 @@ type AIQueryServiceClient interface {
 	Ask(ctx context.Context, in *AskRequest, opts ...grpc.CallOption) (*AskResponse, error)
 	BatchCapabilities(ctx context.Context, in *BatchCapabilitiesRequest, opts ...grpc.CallOption) (*BatchCapabilitiesResponse, error)
 	GetOverview(ctx context.Context, in *GetOverviewRequest, opts ...grpc.CallOption) (*OverviewResponse, error)
+	GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*GetJobResponse, error)
 	GetCacheDomain(ctx context.Context, in *CacheDomainRequest, opts ...grpc.CallOption) (*CacheDomainResponse, error)
 }
 
@@ -85,6 +87,16 @@ func (c *aIQueryServiceClient) GetOverview(ctx context.Context, in *GetOverviewR
 	return out, nil
 }
 
+func (c *aIQueryServiceClient) GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*GetJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetJobResponse)
+	err := c.cc.Invoke(ctx, AIQueryService_GetJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *aIQueryServiceClient) GetCacheDomain(ctx context.Context, in *CacheDomainRequest, opts ...grpc.CallOption) (*CacheDomainResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CacheDomainResponse)
@@ -103,6 +115,7 @@ type AIQueryServiceServer interface {
 	Ask(context.Context, *AskRequest) (*AskResponse, error)
 	BatchCapabilities(context.Context, *BatchCapabilitiesRequest) (*BatchCapabilitiesResponse, error)
 	GetOverview(context.Context, *GetOverviewRequest) (*OverviewResponse, error)
+	GetJob(context.Context, *GetJobRequest) (*GetJobResponse, error)
 	GetCacheDomain(context.Context, *CacheDomainRequest) (*CacheDomainResponse, error)
 	mustEmbedUnimplementedAIQueryServiceServer()
 }
@@ -125,6 +138,9 @@ func (UnimplementedAIQueryServiceServer) BatchCapabilities(context.Context, *Bat
 }
 func (UnimplementedAIQueryServiceServer) GetOverview(context.Context, *GetOverviewRequest) (*OverviewResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOverview not implemented")
+}
+func (UnimplementedAIQueryServiceServer) GetJob(context.Context, *GetJobRequest) (*GetJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetJob not implemented")
 }
 func (UnimplementedAIQueryServiceServer) GetCacheDomain(context.Context, *CacheDomainRequest) (*CacheDomainResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCacheDomain not implemented")
@@ -222,6 +238,24 @@ func _AIQueryService_GetOverview_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIQueryService_GetJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIQueryServiceServer).GetJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIQueryService_GetJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIQueryServiceServer).GetJob(ctx, req.(*GetJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AIQueryService_GetCacheDomain_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CacheDomainRequest)
 	if err := dec(in); err != nil {
@@ -262,6 +296,10 @@ var AIQueryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetOverview",
 			Handler:    _AIQueryService_GetOverview_Handler,
+		},
+		{
+			MethodName: "GetJob",
+			Handler:    _AIQueryService_GetJob_Handler,
 		},
 		{
 			MethodName: "GetCacheDomain",

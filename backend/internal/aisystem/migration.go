@@ -256,7 +256,7 @@ func (m *Migrator) Enqueue(ctx context.Context, run uuid.UUID) (MigrationReport,
 		}
 		if stopped {
 			store := asynccontrol.NewLegacy(m.Control)
-			Register(store.Registry)
+			RegisterLegacy(store.Registry)
 			for _, observer := range observers {
 				finish := aiprotocol.JobFinish{JobID: observer.JobID, OwnerID: observer.OwnerID, ObjectID: item.ObjectID, Status: "needs_attention", Outcomes: map[string]string{"legacy": "stopped_preserved"}}
 				if _, err := store.Ensure(ctx, asynccontrol.Spec{Kind: "ai.job.finish", SemanticKey: "ai.v2.legacy.job.finish:" + observer.JobID.String(), OwnerKey: "owner:" + observer.OwnerID.String(), ResourceKey: "object:" + item.ObjectID.String(), ShardKey: "object:" + item.ObjectID.String(), Input: json.RawMessage(jsonValue(finish))}, "ai-migrate:"+run.String()); err != nil {
@@ -349,7 +349,7 @@ func (m *Migrator) attachJobs(ctx context.Context, request uuid.UUID, observers 
 		return err
 	}
 	store := asynccontrol.NewLegacy(m.Control)
-	Register(store.Registry)
+	RegisterLegacy(store.Registry)
 	planner := &Planner{}
 	return m.Control.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := dblock.Transaction(tx, "ai-job-observers:"+request.String()); err != nil {
@@ -536,7 +536,7 @@ func (m *Migrator) handoffUnmappedJobs(ctx context.Context, run uuid.UUID) (bool
 		return false, err
 	}
 	store := asynccontrol.NewLegacy(m.Control)
-	Register(store.Registry)
+	RegisterLegacy(store.Registry)
 	for _, job := range jobs {
 		var mapped int64
 		if err := m.AI.WithContext(ctx).Table("ai_migration_legacy_tasks").Where("run_id=? AND job_id=?", run, job.ID).Count(&mapped).Error; err != nil {

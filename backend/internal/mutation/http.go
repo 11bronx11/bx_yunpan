@@ -4,6 +4,7 @@ package mutation
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -178,6 +179,7 @@ func (m *Coordinator) Wrap(handler gin.HandlerFunc, sensitive bool) gin.HandlerF
 		var record Receipt
 		var bundle readversions.Bundle
 		var response []byte
+		var committed []func()
 		err = readversions.Transaction(m.DB.WithContext(c.Request.Context()), func(tx *gorm.DB) error {
 			if err := tx.Exec("SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='10s'").Error; err != nil {
 				return err
@@ -201,7 +203,7 @@ func (m *Coordinator) Wrap(handler gin.HandlerFunc, sensitive bool) gin.HandlerF
 			readversions.Operation(tx, operationID)
 			c.Writer = buffer
 			request := c.Request
-			c.Request = request.WithContext(tx.Statement.Context)
+			c.Request = request.WithContext(context.WithValue(tx.Statement.Context, afterCommitKey{}, &committed))
 			handler(c)
 			c.Request = request
 			c.Writer = original
@@ -282,6 +284,9 @@ func (m *Coordinator) Wrap(handler gin.HandlerFunc, sensitive bool) gin.HandlerF
 			writeError(c, 503, "mutation.unavailable")
 			return
 		}
+		for _, callback := range committed {
+			callback()
+		}
 		if m.AfterCommit != nil && len(bundle.Scopes) > 0 {
 			m.AfterCommit(c, bundle)
 		}
@@ -346,4 +351,15 @@ func (m *Coordinator) RegisterRoutes(v1 *gin.RouterGroup, authenticate gin.Handl
 		}
 		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 	})
+}
+
+type afterCommitKey struct{}
+
+// AfterCommit registers an effect for a mutation whose success is buffered.
+func AfterCommit(ctx context.Context, fn func()) {
+	if callbacks, ok := ctx.Value(afterCommitKey{}).(*[]func()); ok {
+		*callbacks = append(*callbacks, fn)
+		return
+	}
+	fn()
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asyncprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
@@ -23,12 +24,32 @@ func (p *Planner) Redo(ctx context.Context, s *asynccontrol.Store, id uuid.UUID,
 		return asynccontrol.Task{}, errors.New("provide a specific redo reason (8..1024 bytes)")
 	}
 	return s.RedoPlanned(ctx, id, reason, func(old asynccontrol.Task, spec asynccontrol.Spec) (asynccontrol.Spec, error) {
+		if old.Kind == asynccontrol.CoreRetireTask {
+			var request aiprotocol.Retirement
+			if json.Unmarshal(old.Input, &request) != nil || request.EventID == uuid.Nil || request.Tombstone.Validate() != nil {
+				return spec, asynccontrol.ErrInvalid
+			}
+			return spec, nil
+		}
 		if old.Kind == "cache.ai.version.publish" {
 			var b readprotocol.Bundle
 			if json.Unmarshal(old.Input, &b) != nil || b.Validate() != nil || b.Source != "ai" {
 				return spec, asynccontrol.ErrInvalid
 			}
 			return spec, nil
+		}
+		if old.EffectTarget == asynccontrol.EffectAI && s.ProtocolVersion == 3 {
+			if _, err := s.Registry.Validate(spec); err != nil {
+				return spec, err
+			}
+			var in aiprotocol.Input
+			if json.Unmarshal(old.Input, &in) != nil || in.Intent.ObjectID == uuid.Nil || in.Intent.ContentGeneration < 1 {
+				return spec, asynccontrol.ErrInvalid
+			}
+			if in.Operation == "delete" || in.Operation == "retire" {
+				return spec, nil
+			}
+			return spec, errors.New("rebuild the current file through the AI command to renew authorization")
 		}
 		if old.EffectTarget == asynccontrol.EffectAI {
 			return p.redoAI(ctx, old)

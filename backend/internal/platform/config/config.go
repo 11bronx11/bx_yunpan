@@ -481,6 +481,10 @@ func LoadForRole(role string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.Role == "api" && c.AI.Enabled &&
+		(c.AISplit.CommandToken == "" || c.AISplit.CommandTarget == "") {
+		return errors.New("AI command service identity and target required")
+	}
 	if c.Role == "api" && c.ReadCache.Enabled && c.ReadCache.FallbackConcurrency >= c.Postgres.MaxOpenConns {
 		return errors.New("read cache fallback concurrency must reserve business write connections")
 	}
@@ -491,7 +495,7 @@ func (c Config) Validate() error {
 		return c.validateAISplit()
 	}
 	switch c.Role {
-	case "cache-worker", "async-control", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
+	case "cache-worker", "async-control", "core-rpc-worker", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
 		return c.validateAsync()
 	case "aisvc", "search-indexer":
 		if c.Role != "aisvc" || c.AIService.Role != "query" {

@@ -42,7 +42,7 @@ try:
     ])
     if os.environ.get("AI_ENABLED", "false") == "true":
         initialize("AI_MIGRATION_DSN", "AI_CACHE_SOURCE_DSN", [
-            "GRANT SELECT ON ai_cache_projection_outbox,ai_published_read_versions,cache_domains,cache_projection_receipts TO {role};",
+            "GRANT SELECT ON ai_task_outbox,ai_cache_projection_outbox,ai_published_read_versions,cache_domains,cache_projection_receipts TO {role};",
             "ALTER ROLE {role} SET default_transaction_read_only=on;",
         ])
         initialize("AI_MIGRATION_DSN", "AI_CACHE_RECEIPT_DSN", [

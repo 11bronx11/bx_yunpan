@@ -61,36 +61,8 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 		key := "cache.version.publish:" + e.ID.String()
 		return []asynccontrol.Spec{{Kind: readprotocol.TaskKind, SemanticKey: key, OwnerKey: "cache:" + bundle.Scopes[0].OwnerID.String(), ResourceKey: key, ShardKey: key, Input: json.RawMessage(e.Payload)}}, nil
 
-	case aiprotocol.IntentEvent:
-		if !p.AI {
-			return nil, nil
-		}
-		var intent aiprotocol.Intent
-		if json.Unmarshal(e.Payload, &intent) != nil || p.AIIntent == nil {
-			return nil, asynccontrol.ErrInvalid
-		}
-		spec, err := p.AIIntent(intent)
-		return []asynccontrol.Spec{spec}, err
-	case aiprotocol.TombstoneEvent:
-		if !p.AI {
-			return nil, nil
-		}
-		var tomb aiprotocol.Tombstone
-		if json.Unmarshal(e.Payload, &tomb) != nil {
-			return nil, asynccontrol.ErrInvalid
-		}
-		var o objectstore.Object
-		if err := db.First(&o, "id=?", tomb.ObjectID).Error; err != nil {
-			return nil, err
-		}
-		intent := aiprotocol.Intent{Version: 2, RequestedAt: e.CreatedAt.Unix(), RequestID: e.ID, ObjectID: o.ID, ContentGeneration: tomb.ContentGeneration, ContentHash: o.SHA256, Size: o.SizeBytes, MediaType: o.MimeType, LifecycleRevision: tomb.LifecycleRevision}
-		spec, err := p.AIIntent(intent)
-		if err != nil {
-			return nil, err
-		}
-		spec.Kind = "ai.object.tombstone"
-		spec.SemanticKey = "ai.v2.tombstone:" + e.ID.String()
-		return []asynccontrol.Spec{spec}, nil
+	case aiprotocol.IntentEvent, aiprotocol.TombstoneEvent, eventcontract.EventAIIndexRequestedV1, eventcontract.EventAIReprocessRequestedV1:
+		return nil, nil
 
 	case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1:
 		var payload eventcontract.StorageOperationRecoverV1
@@ -170,7 +142,7 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 			return nil, missingResource(err)
 		}
 		tasks = append(tasks, pack("upload.verify", "upload.verify:"+s.ID.String()+":v1", "owner:"+s.UserID.String(), "session:"+s.ID.String(), asyncprotocol.Input{SessionID: s.ID, OwnerID: s.UserID, Bucket: s.Bucket, Key: s.ObjectKey, SHA256: s.DeclaredSHA256, Size: s.SizeBytes, Mime: s.MimeType}))
-	case eventcontract.EventObjectReadyV1, eventcontract.EventMediaThumbnailRequestedV1, eventcontract.EventObjectGCRequestedV1, eventcontract.EventAIIndexRequestedV1:
+	case eventcontract.EventObjectReadyV1, eventcontract.EventMediaThumbnailRequestedV1, eventcontract.EventObjectGCRequestedV1:
 		var o objectstore.Object
 		if err := db.First(&o, "id=?", e.AggregateID).Error; err != nil {
 			return nil, missingResource(err)
@@ -189,12 +161,8 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 			}
 		} else if o.Status == "ready" {
 			key := fmt.Sprintf("%s:%d", o.ID, o.ContentGeneration)
-			if e.EventType != eventcontract.EventAIIndexRequestedV1 {
-				tasks = append(tasks, pack("thumbnail", "thumbnail:"+key+":v1", "", resource, in))
-			}
-
+			tasks = append(tasks, pack("thumbnail", "thumbnail:"+key+":v1", "", resource, in))
 		}
-	case eventcontract.EventAIReprocessRequestedV1: // Retired online; retained only by the offline importer.
 	default:
 		if _, ok := eventcontract.Lookup(e.EventType); !ok {
 			return nil, fmt.Errorf("%w: unknown event %s", asynccontrol.ErrInvalid, e.EventType)

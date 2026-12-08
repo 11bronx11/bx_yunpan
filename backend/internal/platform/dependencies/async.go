@@ -57,7 +57,7 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 		return fail(err)
 	}
 	var writable bool
-	if err := a.Read.Raw("SELECT has_table_privilege(current_user,'public.file_entries','INSERT,UPDATE,DELETE') OR has_table_privilege(current_user,'public.upload_sessions','INSERT,UPDATE,DELETE')").Scan(&writable).Error; err != nil {
+	if err := a.Read.Raw("SELECT has_table_privilege(current_user,'file_entries','INSERT,UPDATE,DELETE') OR has_table_privilege(current_user,'upload_sessions','INSERT,UPDATE,DELETE')").Scan(&writable).Error; err != nil {
 		return fail(err)
 	}
 	if writable {
@@ -76,7 +76,7 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	if controlIdentity == businessIdentity {
 		return fail(errors.New("business and control pools resolve to the same database"))
 	}
-	if role == "cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" {
+	if role == "cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" || role == "core-rpc-worker" {
 		writerDSN := cfg.Postgres.PrimaryDSN
 		if role == "cache-worker" {
 			writerDSN = cfg.ReadCache.CoreReceiptDSN

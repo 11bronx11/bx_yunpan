@@ -137,6 +137,11 @@ func TestAISplitRealDependencies(t *testing.T) {
 		t.Cleanup(func() { _ = aidb.Exec("DROP OWNED BY " + role).Error; _ = aidb.Exec("DROP ROLE " + role).Error })
 		if kind == "cache_source" || kind == "cache_receipt" {
 			privileges, table := "SELECT", "ai_cache_projection_outbox"
+			if kind == "cache_source" {
+				if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_task_outbox TO %s", aiSchema, role)).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			if kind == "cache_receipt" {
 				privileges, table = "SELECT,INSERT", "cache_projection_receipts"
 			}
@@ -205,6 +210,11 @@ func TestAISplitRealDependencies(t *testing.T) {
 	t.Setenv("AI_QUERY_ADVERTISE_ADDR", os.Getenv("AI_QUERY_GRPC_ADDR"))
 	t.Setenv("AI_QUERY_TARGET", os.Getenv("AI_QUERY_GRPC_ADDR"))
 	t.Setenv("PARSER_GRPC_ADDR", addr())
+	t.Setenv("AI_COMMAND_GRPC_ADDR", addr())
+	t.Setenv("AI_COMMAND_SERVICE_TOKEN", uuid.NewString())
+	t.Setenv("AI_COMMAND_ADVERTISE_ADDR", os.Getenv("AI_COMMAND_GRPC_ADDR"))
+	t.Setenv("AI_COMMAND_TARGET", os.Getenv("AI_COMMAND_GRPC_ADDR"))
+	t.Setenv("OBJECT_GC_DELAY", "100ms")
 	t.Setenv("PARSER_ADVERTISE_ADDR", os.Getenv("PARSER_GRPC_ADDR"))
 	t.Setenv("PARSER_ENGINE_ADDR", addr())
 	t.Setenv("PARSER_ETCD_SERVICE_PREFIX", "/services/parser-"+suffix)
@@ -322,6 +332,12 @@ func TestAISplitRealDependencies(t *testing.T) {
 		role := r
 		start(role, func(c context.Context, v config.Config, l *slog.Logger) error { return RunAsync(c, v, l, role) })
 	}
+	stops["ai-command"] = start("ai-command", func(c context.Context, v config.Config, l *slog.Logger) error {
+		return RunAISplit(c, v, l, "ai-command")
+	})
+	stops["core-rpc-worker"] = start("core-rpc-worker", func(c context.Context, v config.Config, l *slog.Logger) error {
+		return RunAsync(c, v, l, "core-rpc-worker")
+	})
 	start("api", RunAPI)
 	client := &http.Client{Timeout: 15 * time.Second}
 	base := "http://" + cfg.HTTP.Addr
@@ -380,6 +396,14 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		defer res.Body.Close()
 		return res.StatusCode == 200
+	})
+	await("AI command listener", func() bool {
+		conn, err := net.DialTimeout("tcp", os.Getenv("AI_COMMAND_GRPC_ADDR"), 100*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
 	})
 	username, password := "ai_"+suffix, "ai-split-smoke-password"
 	reg := request("POST", "/api/v1/auth/register", map[string]any{"username": username, "password": password}, 201)
@@ -544,20 +568,58 @@ func TestAISplitRealDependencies(t *testing.T) {
 	if os.Getenv("TEST_AI_SCALE") == "true" {
 		runAIScaleChecks(t, ctx, cfg, ctrl, aidb, base, a, b, stops, start, request, upload)
 	}
+
+	var retired struct{ ObjectID uuid.UUID }
+	if err := biz.Table("file_entries").Select("object_id").Where("id=?", sourceFile).Take(&retired).Error; err != nil {
+		t.Fatal(err)
+	}
+	stops["ai-command"]()
+	missed := upload("missed.txt", "This file uses the manual backfill entry after a missed notification.")
+	var missedCount int64
+	if err := aidb.Table("ai_jobs").Count(&missedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/api/v1/files/"+missed+"/ai/reprocess", nil, 503)
+	request("DELETE", "/api/v1/files/"+sourceFile, nil, 200)
+	await("MinIO cleanup independent from AI command", func() bool {
+		var n int64
+		return biz.Table("file_objects").Where("id=? AND status='deleted'", retired.ObjectID).Count(&n).Error == nil && n == 1
+	})
+	await("Core RPC retry on unavailable AI", func() bool {
+		var n int64
+		return ctrl.Table("tasks").Where("kind=? AND resource_key LIKE ? AND attempts>0 AND last_error<>''", asynccontrol.CoreRetireTask, "object:"+retired.ObjectID.String()+":%").Count(&n).Error == nil && n == 1
+	})
+	start("ai-command", func(c context.Context, v config.Config, l *slog.Logger) error {
+		return RunAISplit(c, v, l, "ai-command")
+	})
+	await("durable retirement and RPC completion", func() bool {
+		var receipts, completed int64
+		_ = aidb.Table("ai_retire_receipts").Where("object_id=? AND disposition='retired'", retired.ObjectID).Count(&receipts).Error
+		_ = ctrl.Table("tasks").Where("kind=? AND resource_key LIKE ? AND outcome='succeeded'", asynccontrol.CoreRetireTask, "object:"+retired.ObjectID.String()+":%").Count(&completed).Error
+		return receipts == 1 && completed == 1
+	})
+	backfill := request("POST", "/api/v1/files/"+missed+"/ai/reprocess", nil, 202)
+	await("manual backfill after missed automatic notification", func() bool {
+		return request("GET", "/api/v1/ai/jobs/"+backfill["job_id"].(string), nil, 200)["status"] == "succeeded"
+	})
+	var total int64
+	if err := aidb.Table("ai_jobs").Count(&total).Error; err != nil || total != missedCount+1 {
+		t.Fatal("unexpected jobs from missed notification", total, missedCount, err)
+	}
+	t.Log("Core deletion and object collection proceed during AI command outage; the original Core RPC task completes after restart; manual backfill publishes a missed upload")
+
 	if aiFault != nil {
 		aiFault.Cut()
 		request("GET", "/api/v1/folders/root", nil, 200)
-		isolatedFile := upload("ai-db-outage.txt", "独立 AI PG 断连时业务上传和配额仍能完成；恢复后继续构建，不丢事实事件。")
+		isolatedFile := upload("ai-db-outage.txt", "独立 AI PG 断连时业务上传和配额仍能完成，恢复后可手动补建。")
 		var isolatedEntry struct{ ObjectID uuid.UUID }
 		if err := biz.Table("file_entries").Select("object_id").Where("id=?", isolatedFile).Take(&isolatedEntry).Error; err != nil {
 			t.Fatal(err)
 		}
-		var failedTask asynccontrol.Task
-		await("AI PG outage is durably retried", func() bool {
-			return ctrl.Where("resource_key LIKE ? AND kind='ai.intent.apply' AND attempts>0 AND last_error<>''", "object:"+isolatedEntry.ObjectID.String()+":%").Take(&failedTask).Error == nil
-		})
-		if failedTask.Attempts >= failedTask.MaxAttempts || asynccontrol.Terminal(failedTask.State) {
-			t.Fatal("AI database outage escaped bounded retry", failedTask.State, failedTask.Attempts)
+		request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", nil, 503)
+		var admitted int64
+		if err := ctrl.Table("tasks").Where("effect_target='ai' AND resource_key LIKE ?", "object:"+isolatedEntry.ObjectID.String()+":%").Count(&admitted).Error; err != nil || admitted != 0 {
+			t.Fatal("AI task was admitted without a committed AI plan", admitted, err)
 		}
 		var premature int64
 		if err := aidb.Table("ai_objects").Where("object_id=?", isolatedEntry.ObjectID).Count(&premature).Error; err != nil || premature != 0 {
@@ -565,28 +627,22 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		request("GET", "/api/v1/folders/root", nil, 200)
 		aiFault.Restore()
-		await("AI PG reconnect resumes the original task", func() bool {
-			var object struct{ ActiveContentVersionID, ActiveEmbeddingSetID, ActiveSummaryID *uuid.UUID }
-			return aidb.Table("ai_objects").Where("object_id=?", isolatedEntry.ObjectID).Take(&object).Error == nil && object.ActiveContentVersionID != nil && object.ActiveEmbeddingSetID != nil && object.ActiveSummaryID != nil
+		recoveredJob := request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", nil, 202)
+		await("AI PG reconnect accepts and completes manual backfill", func() bool {
+			return request("GET", "/api/v1/ai/jobs/"+recoveredJob["job_id"].(string), nil, 200)["status"] == "succeeded"
 		})
-		var recovered asynccontrol.Task
-		if err := ctrl.First(&recovered, "id=?", failedTask.ID).Error; err != nil || recovered.State != asynccontrol.Done || recovered.Outcome != asynccontrol.Succeeded || recovered.InputDigest != failedTask.InputDigest || recovered.Attempts < failedTask.Attempts {
-			t.Fatal("database reconnect replaced task identity or budget", recovered.State, recovered.Attempts, err)
-		}
 		caps := request("GET", "/api/v1/files/"+isolatedFile+"/ai", nil, 200)["capabilities"].(map[string]any)
 		if !caps["askable"].(bool) {
 			t.Fatal("AI query did not reconnect after database recovery")
 		}
-		t.Log("AI PG existing/new connections cut: API and core upload remained usable; original AI task retried and all capabilities recovered")
+		t.Log("AI PG sockets cut: Core API and upload continued, no AI task was admitted, and manual backfill completed after reconnect")
 
-		// Pause only the summary consumer until its task is durably scheduled.
-		// A table-wide lock also blocks unrelated AI work needed for admission.
 		stops["ai-summary-worker"]()
-		isolatedJob := request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", map[string]any{"targets": []string{"summary"}}, 202)
-		isolatedJobID := isolatedJob["job_id"].(string)
+		summaryJob := request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", map[string]any{"targets": []string{"summary"}}, 202)
+		summaryJobID := summaryJob["job_id"].(string)
 		var summaryTask asynccontrol.Task
-		await("summary task admitted before business outage", func() bool {
-			return ctrl.Table("tasks t").Select("t.*").Joins("JOIN ai_job_task_links l ON l.task_id=t.id").Where("l.job_id=? AND t.kind='ai.summary.generate'", isolatedJobID).Take(&summaryTask).Error == nil
+		await("summary task admitted before database outages", func() bool {
+			return ctrl.Where("chain_id=? AND kind='ai.summary.generate'", summaryJobID).Take(&summaryTask).Error == nil
 		})
 		if asynccontrol.Terminal(summaryTask.State) {
 			t.Fatal("summary barrier did not hold execution", summaryTask.State)
@@ -595,24 +651,24 @@ func TestAISplitRealDependencies(t *testing.T) {
 		stops["ai-summary-worker"] = start("ai-summary-worker", func(c context.Context, v config.Config, l *slog.Logger) error {
 			return RunAISplit(c, v, l, "ai-summary-worker")
 		})
-		await("AI summary completes without business SQL", func() bool {
-			var current asynccontrol.Task
-			return ctrl.First(&current, "id=?", summaryTask.ID).Error == nil && current.State == asynccontrol.Done && current.Outcome == asynccontrol.Succeeded
+		await("AI summary publishes and its AI PG job finishes during business PG outage", func() bool {
+			var state string
+			return aidb.Table("ai_jobs").Where("id=?", summaryJobID).Select("status").Scan(&state).Error == nil && state == "succeeded"
 		})
+		var recovered asynccontrol.Task
+		if err := ctrl.First(&recovered, "id=?", summaryTask.ID).Error; err != nil || recovered.State != asynccontrol.Done ||
+			recovered.Outcome != asynccontrol.Succeeded || recovered.InputDigest != summaryTask.InputDigest {
+			t.Fatal("original summary task did not succeed", recovered.State, recovered.Attempts, err)
+		}
 		var summaryReceipts int64
 		if err := aidb.Table("ai_commit_receipts").Where("task_id=?", summaryTask.ID).Count(&summaryReceipts).Error; err != nil || summaryReceipts != 1 {
 			t.Fatal("AI-local receipt missing during business outage", summaryReceipts, err)
 		}
-		await("business job finish waits for business PG", func() bool {
-			var pending int64
-			return ctrl.Table("tasks").Where("kind='ai.job.finish' AND input->>'job_id'=? AND state='pending' AND last_error<>''", isolatedJobID).Count(&pending).Error == nil && pending == 1
-		})
 		businessFault.Restore()
-		await("business job finish recovers", func() bool {
-			var status string
-			return biz.Table("async_tasks").Where("id=?", isolatedJobID).Select("status").Scan(&status).Error == nil && status == "succeeded"
+		await("job is readable again after business authorization recovers", func() bool {
+			return request("GET", "/api/v1/ai/jobs/"+summaryJobID, nil, 200)["status"] == "succeeded"
 		})
-		t.Log("Business PG connections cut: scheduled AI summary published one receipt; core job finish retried independently and recovered")
+		t.Log("Previously admitted summary published one receipt and finished its AI PG job while business PG was disconnected")
 	}
 	if os.Getenv("TEST_AI_ONLINE") == "true" {
 		// Later MIME, scaling and outage fixtures add objects after the first

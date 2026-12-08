@@ -38,7 +38,7 @@ import (
 )
 
 func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	ctx = outbox.WithAIProfile(outbox.WithSearchEnabled(ctx, cfg.Search.Enabled), cfg.AISplit.ProfileID, cfg.AISplit.ProfileRevision)
+	ctx = outbox.WithSearchEnabled(ctx, cfg.Search.Enabled)
 	deps, err := dependencies.Open(ctx, cfg)
 	if err != nil {
 		return err
@@ -96,6 +96,13 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		defer conn.Close()
 		defer closeRegistry()
 		aiHTTP.Client = pbv2.NewAIQueryServiceClient(conn)
+		notifier, cleanup, err := newIndexNotifier(cfg, deps.GORM)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		aiHTTP.Commands = notifier
+		uploadHTTP.WithIndexNotifier(indexAfterCommit(notifier, logger, metrics.Registry))
 	}
 	aiHTTP.ReadCache = versions
 	if cfg.AI.Enabled {

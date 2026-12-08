@@ -1027,7 +1027,10 @@ paths:
                   items: {type: string, enum: [all, source, text, vectors, summary, projection_text, projection_vector]}
                   default: [all]
                 profile: {type: string}
-      description: Idempotency-Key binds the canonical request to one business-local job. Acceptance does not require AI, control PG or MQ health.
+      description: |
+        Idempotency-Key binds the request to one job. With AI task chains enabled,
+        AI accepts the job in its database before returning 202. The control database
+        and message broker may be unavailable when the request is accepted.
       responses:
         '202':
           description: AI task accepted
@@ -1037,8 +1040,18 @@ paths:
                 $ref: '#/components/schemas/Task'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The idempotency key already identifies a different request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/ai/ask:
     post:
       tags: [AI]
@@ -1089,6 +1102,7 @@ paths:
     get:
       tags: [AI]
       summary: Get an AI task
+      description: With AI task chains enabled, the job requires current access to the original file and object generation.
       operationId: getAIJob
       parameters:
         - $ref: '#/components/parameters/TaskId'
@@ -1101,6 +1115,8 @@ paths:
                 $ref: '#/components/schemas/Task'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /health/live:
     get:
       tags: [Operations]

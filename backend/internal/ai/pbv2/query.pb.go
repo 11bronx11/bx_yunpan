@@ -1662,6 +1662,166 @@ func (x *CacheDomainResponse) GetDatabaseTime() string {
 	return ""
 }
 
+type GetJobRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	Grant         string                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetJobRequest) Reset() {
+	*x = GetJobRequest{}
+	mi := &file_ai_v2_query_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetJobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetJobRequest) ProtoMessage() {}
+
+func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_v2_query_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetJobRequest.ProtoReflect.Descriptor instead.
+func (*GetJobRequest) Descriptor() ([]byte, []int) {
+	return file_ai_v2_query_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *GetJobRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *GetJobRequest) GetGrant() string {
+	if x != nil {
+		return x.Grant
+	}
+	return ""
+}
+
+type GetJobResponse struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Id                 string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status             string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Progress           int32                  `protobuf:"varint,3,opt,name=progress,proto3" json:"progress,omitempty"`
+	TaskType           string                 `protobuf:"bytes,4,opt,name=task_type,json=taskType,proto3" json:"task_type,omitempty"`
+	ErrorCode          string                 `protobuf:"bytes,5,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorMessage       string                 `protobuf:"bytes,6,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	RequestedTargets   []string               `protobuf:"bytes,7,rep,name=requested_targets,json=requestedTargets,proto3" json:"requested_targets,omitempty"`
+	CapabilityOutcomes map[string]string      `protobuf:"bytes,8,rep,name=capability_outcomes,json=capabilityOutcomes,proto3" json:"capability_outcomes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ResultVersionRefs  map[string]string      `protobuf:"bytes,9,rep,name=result_version_refs,json=resultVersionRefs,proto3" json:"result_version_refs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *GetJobResponse) Reset() {
+	*x = GetJobResponse{}
+	mi := &file_ai_v2_query_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetJobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetJobResponse) ProtoMessage() {}
+
+func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_v2_query_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetJobResponse.ProtoReflect.Descriptor instead.
+func (*GetJobResponse) Descriptor() ([]byte, []int) {
+	return file_ai_v2_query_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *GetJobResponse) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GetJobResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *GetJobResponse) GetProgress() int32 {
+	if x != nil {
+		return x.Progress
+	}
+	return 0
+}
+
+func (x *GetJobResponse) GetTaskType() string {
+	if x != nil {
+		return x.TaskType
+	}
+	return ""
+}
+
+func (x *GetJobResponse) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *GetJobResponse) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *GetJobResponse) GetRequestedTargets() []string {
+	if x != nil {
+		return x.RequestedTargets
+	}
+	return nil
+}
+
+func (x *GetJobResponse) GetCapabilityOutcomes() map[string]string {
+	if x != nil {
+		return x.CapabilityOutcomes
+	}
+	return nil
+}
+
+func (x *GetJobResponse) GetResultVersionRefs() map[string]string {
+	if x != nil {
+		return x.ResultVersionRefs
+	}
+	return nil
+}
+
 var File_ai_v2_query_proto protoreflect.FileDescriptor
 
 const file_ai_v2_query_proto_rawDesc = "" +
@@ -1817,12 +1977,33 @@ const file_ai_v2_query_proto_rawDesc = "" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12/\n" +
 	"\x13conditional_enabled\x18\x02 \x01(\bR\x12conditionalEnabled\x125\n" +
 	"\x16configuration_revision\x18\x03 \x01(\x03R\x15configurationRevision\x12#\n" +
-	"\rdatabase_time\x18\x04 \x01(\tR\fdatabaseTime2\x9f\x03\n" +
+	"\rdatabase_time\x18\x04 \x01(\tR\fdatabaseTime\"<\n" +
+	"\rGetJobRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x14\n" +
+	"\x05grant\x18\x02 \x01(\tR\x05grant\"\xbb\x04\n" +
+	"\x0eGetJobResponse\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1a\n" +
+	"\bprogress\x18\x03 \x01(\x05R\bprogress\x12\x1b\n" +
+	"\ttask_type\x18\x04 \x01(\tR\btaskType\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x05 \x01(\tR\terrorCode\x12#\n" +
+	"\rerror_message\x18\x06 \x01(\tR\ferrorMessage\x12+\n" +
+	"\x11requested_targets\x18\a \x03(\tR\x10requestedTargets\x12e\n" +
+	"\x13capability_outcomes\x18\b \x03(\v24.yunpan.ai.v2.GetJobResponse.CapabilityOutcomesEntryR\x12capabilityOutcomes\x12c\n" +
+	"\x13result_version_refs\x18\t \x03(\v23.yunpan.ai.v2.GetJobResponse.ResultVersionRefsEntryR\x11resultVersionRefs\x1aE\n" +
+	"\x17CapabilityOutcomesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aD\n" +
+	"\x16ResultVersionRefsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xe4\x03\n" +
 	"\x0eAIQueryService\x12C\n" +
 	"\x06Search\x12\x1b.yunpan.ai.v2.SearchRequest\x1a\x1c.yunpan.ai.v2.SearchResponse\x12:\n" +
 	"\x03Ask\x12\x18.yunpan.ai.v2.AskRequest\x1a\x19.yunpan.ai.v2.AskResponse\x12d\n" +
 	"\x11BatchCapabilities\x12&.yunpan.ai.v2.BatchCapabilitiesRequest\x1a'.yunpan.ai.v2.BatchCapabilitiesResponse\x12O\n" +
-	"\vGetOverview\x12 .yunpan.ai.v2.GetOverviewRequest\x1a\x1e.yunpan.ai.v2.OverviewResponse\x12U\n" +
+	"\vGetOverview\x12 .yunpan.ai.v2.GetOverviewRequest\x1a\x1e.yunpan.ai.v2.OverviewResponse\x12C\n" +
+	"\x06GetJob\x12\x1b.yunpan.ai.v2.GetJobRequest\x1a\x1c.yunpan.ai.v2.GetJobResponse\x12U\n" +
 	"\x0eGetCacheDomain\x12 .yunpan.ai.v2.CacheDomainRequest\x1a!.yunpan.ai.v2.CacheDomainResponseB>Z<github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2;pbv2b\x06proto3"
 
 var (
@@ -1837,7 +2018,7 @@ func file_ai_v2_query_proto_rawDescGZIP() []byte {
 	return file_ai_v2_query_proto_rawDescData
 }
 
-var file_ai_v2_query_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_ai_v2_query_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_ai_v2_query_proto_goTypes = []any{
 	(*Scope)(nil),                     // 0: yunpan.ai.v2.Scope
 	(*SearchRequest)(nil),             // 1: yunpan.ai.v2.SearchRequest
@@ -1861,11 +2042,15 @@ var file_ai_v2_query_proto_goTypes = []any{
 	(*ReadCacheEvidence)(nil),         // 19: yunpan.ai.v2.ReadCacheEvidence
 	(*CacheDomainRequest)(nil),        // 20: yunpan.ai.v2.CacheDomainRequest
 	(*CacheDomainResponse)(nil),       // 21: yunpan.ai.v2.CacheDomainResponse
-	(*pb.FileRef)(nil),                // 22: yunpan.core.v1.FileRef
+	(*GetJobRequest)(nil),             // 22: yunpan.ai.v2.GetJobRequest
+	(*GetJobResponse)(nil),            // 23: yunpan.ai.v2.GetJobResponse
+	nil,                               // 24: yunpan.ai.v2.GetJobResponse.CapabilityOutcomesEntry
+	nil,                               // 25: yunpan.ai.v2.GetJobResponse.ResultVersionRefsEntry
+	(*pb.FileRef)(nil),                // 26: yunpan.core.v1.FileRef
 }
 var file_ai_v2_query_proto_depIdxs = []int32{
 	3,  // 0: yunpan.ai.v2.Citation.source_location:type_name -> yunpan.ai.v2.SourceLocation
-	22, // 1: yunpan.ai.v2.SearchHit.file:type_name -> yunpan.core.v1.FileRef
+	26, // 1: yunpan.ai.v2.SearchHit.file:type_name -> yunpan.core.v1.FileRef
 	2,  // 2: yunpan.ai.v2.SearchHit.citations:type_name -> yunpan.ai.v2.Citation
 	4,  // 3: yunpan.ai.v2.SearchResponse.hits:type_name -> yunpan.ai.v2.SearchHit
 	5,  // 4: yunpan.ai.v2.SearchResponse.retrieval:type_name -> yunpan.ai.v2.Retrieval
@@ -1886,21 +2071,25 @@ var file_ai_v2_query_proto_depIdxs = []int32{
 	12, // 19: yunpan.ai.v2.OverviewResponse.capabilities:type_name -> yunpan.ai.v2.Capabilities
 	6,  // 20: yunpan.ai.v2.OverviewResponse.coverage:type_name -> yunpan.ai.v2.Coverage
 	19, // 21: yunpan.ai.v2.OverviewResponse.cache_evidence:type_name -> yunpan.ai.v2.ReadCacheEvidence
-	1,  // 22: yunpan.ai.v2.AIQueryService.Search:input_type -> yunpan.ai.v2.SearchRequest
-	8,  // 23: yunpan.ai.v2.AIQueryService.Ask:input_type -> yunpan.ai.v2.AskRequest
-	14, // 24: yunpan.ai.v2.AIQueryService.BatchCapabilities:input_type -> yunpan.ai.v2.BatchCapabilitiesRequest
-	17, // 25: yunpan.ai.v2.AIQueryService.GetOverview:input_type -> yunpan.ai.v2.GetOverviewRequest
-	20, // 26: yunpan.ai.v2.AIQueryService.GetCacheDomain:input_type -> yunpan.ai.v2.CacheDomainRequest
-	7,  // 27: yunpan.ai.v2.AIQueryService.Search:output_type -> yunpan.ai.v2.SearchResponse
-	9,  // 28: yunpan.ai.v2.AIQueryService.Ask:output_type -> yunpan.ai.v2.AskResponse
-	16, // 29: yunpan.ai.v2.AIQueryService.BatchCapabilities:output_type -> yunpan.ai.v2.BatchCapabilitiesResponse
-	18, // 30: yunpan.ai.v2.AIQueryService.GetOverview:output_type -> yunpan.ai.v2.OverviewResponse
-	21, // 31: yunpan.ai.v2.AIQueryService.GetCacheDomain:output_type -> yunpan.ai.v2.CacheDomainResponse
-	27, // [27:32] is the sub-list for method output_type
-	22, // [22:27] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	24, // 22: yunpan.ai.v2.GetJobResponse.capability_outcomes:type_name -> yunpan.ai.v2.GetJobResponse.CapabilityOutcomesEntry
+	25, // 23: yunpan.ai.v2.GetJobResponse.result_version_refs:type_name -> yunpan.ai.v2.GetJobResponse.ResultVersionRefsEntry
+	1,  // 24: yunpan.ai.v2.AIQueryService.Search:input_type -> yunpan.ai.v2.SearchRequest
+	8,  // 25: yunpan.ai.v2.AIQueryService.Ask:input_type -> yunpan.ai.v2.AskRequest
+	14, // 26: yunpan.ai.v2.AIQueryService.BatchCapabilities:input_type -> yunpan.ai.v2.BatchCapabilitiesRequest
+	17, // 27: yunpan.ai.v2.AIQueryService.GetOverview:input_type -> yunpan.ai.v2.GetOverviewRequest
+	22, // 28: yunpan.ai.v2.AIQueryService.GetJob:input_type -> yunpan.ai.v2.GetJobRequest
+	20, // 29: yunpan.ai.v2.AIQueryService.GetCacheDomain:input_type -> yunpan.ai.v2.CacheDomainRequest
+	7,  // 30: yunpan.ai.v2.AIQueryService.Search:output_type -> yunpan.ai.v2.SearchResponse
+	9,  // 31: yunpan.ai.v2.AIQueryService.Ask:output_type -> yunpan.ai.v2.AskResponse
+	16, // 32: yunpan.ai.v2.AIQueryService.BatchCapabilities:output_type -> yunpan.ai.v2.BatchCapabilitiesResponse
+	18, // 33: yunpan.ai.v2.AIQueryService.GetOverview:output_type -> yunpan.ai.v2.OverviewResponse
+	23, // 34: yunpan.ai.v2.AIQueryService.GetJob:output_type -> yunpan.ai.v2.GetJobResponse
+	21, // 35: yunpan.ai.v2.AIQueryService.GetCacheDomain:output_type -> yunpan.ai.v2.CacheDomainResponse
+	30, // [30:36] is the sub-list for method output_type
+	24, // [24:30] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_ai_v2_query_proto_init() }
@@ -1914,7 +2103,7 @@ func file_ai_v2_query_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ai_v2_query_proto_rawDesc), len(file_ai_v2_query_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

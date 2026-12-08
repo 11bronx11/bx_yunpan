@@ -43,7 +43,7 @@ type Worker struct {
 func (w *Worker) input(t asynccontrol.Task) (readprotocol.Bundle, Source, error) {
 	var b readprotocol.Bundle
 	digest, _, err := asynccontrol.Digest(t.Input)
-	if err != nil || digest != t.InputDigest || t.ProtocolVersion != 3 || (t.Kind != readprotocol.TaskKind && t.Kind != "cache.ai.version.publish") || json.Unmarshal(t.Input, &b) != nil || b.Validate() != nil {
+	if err != nil || digest != t.InputDigest || !t.IsDirect() || (t.Kind != readprotocol.TaskKind && t.Kind != "cache.ai.version.publish") || json.Unmarshal(t.Input, &b) != nil || b.Validate() != nil {
 		return b, Source{}, asynccontrol.ErrInvalid
 	}
 	source, ok := w.Sources[b.Source]

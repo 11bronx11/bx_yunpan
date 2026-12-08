@@ -44,7 +44,7 @@ type DirectHandler interface {
 	Execute(context.Context, Task) (Completion, *time.Time, error)
 }
 
-func (s *Store) claimDirect(ctx context.Context, n Notice) (t Task, claimed bool, err error) {
+func (s *Store) claimDirect(ctx context.Context, n Notice, queue ...string) (t Task, claimed bool, err error) {
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", n.TaskID).Find(&t)
 		if q.Error != nil {
@@ -56,7 +56,13 @@ func (s *Store) claimDirect(ctx context.Context, n Notice) (t Task, claimed bool
 		if n.Version != 3 || !n.validWire() || !n.matches(t) || !t.IsDirect() {
 			return ErrConflict
 		}
-		if Terminal(t.State) || n.DispatchGeneration != t.DispatchGeneration || t.State == Running {
+		if len(queue) > 0 {
+			definition, registered := s.Registry[t.Kind]
+			if !registered || t.Queue != queue[0] || definition.Queue != t.Queue {
+				return ErrConflict
+			}
+		}
+		if Terminal(t.State) || n.DispatchGeneration != t.DispatchGeneration || t.State == Running || t.State == Waiting {
 			return nil
 		}
 		if t.State != Pending {
@@ -178,7 +184,7 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 		if cur.State != Running || cur.Token == nil || t.Token == nil || *cur.Token != *t.Token || cur.Generation != t.Generation || cur.LeaseUntil == nil || !cur.LeaseUntil.After(now) {
 			return ErrLost
 		}
-		if c.Outcome == Succeeded && s.PlanCompleted != nil {
+		if cur.ChainID == nil && c.Outcome == Succeeded && s.PlanCompleted != nil {
 			specs, e := s.PlanCompleted(cur, c)
 			if e != nil {
 				return e
@@ -204,7 +210,7 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 				}
 			}
 		}
-		if cur.EffectTarget == EffectAI {
+		if cur.ChainID == nil && cur.EffectTarget == EffectAI && s.AfterTerminal != nil {
 			if e := tx.Table("ai_job_task_links").Where("task_id=?", cur.ID).Update("completion_refs", string(refsOrEmpty(c.Refs))).Error; e != nil {
 				return e
 			}
@@ -214,6 +220,9 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 		}
 		cur.State = Done
 		cur.Outcome = c.Outcome
+		if cur.ChainID != nil {
+			return finishPlanTask(tx, cur, now)
+		}
 		if s.AfterTerminal != nil {
 			return s.AfterTerminal(tx, s, cur, c.Outcome)
 		}
@@ -229,7 +238,7 @@ func refsOrEmpty(refs json.RawMessage) []byte {
 }
 
 func (s *Store) abandonDirect(tx *gorm.DB, t Task) error {
-	if s.PlanAbandoned == nil || t.Generation == 0 || t.Phase == "reconcile" {
+	if t.ChainID != nil || s.PlanAbandoned == nil || t.Generation == 0 || t.Phase == "reconcile" {
 		return nil
 	}
 	specs, e := s.PlanAbandoned(t)
@@ -245,6 +254,9 @@ func (s *Store) abandonDirect(tx *gorm.DB, t Task) error {
 }
 
 func (s *Store) reconcileDirect(tx *gorm.DB, t *Task, now time.Time, reason string) error {
+	if (t.ChainID != nil || s.Registry[t.Kind].Isolate) && t.Generation == 0 {
+		return s.skipUnusedDirect(tx, t, reason, now)
+	}
 	if t.Phase == "reconcile" || t.ReceiptCheckClaimed || t.Dispatches >= t.MaxDispatches {
 		return s.stopDirect(tx, t, reason, now)
 	}
@@ -257,15 +269,46 @@ func (s *Store) reconcileDirect(tx *gorm.DB, t *Task, now time.Time, reason stri
 	return s.retry(tx, t, now, reason)
 }
 
+func (s *Store) skipUnusedDirect(tx *gorm.DB, t *Task, reason string, now time.Time) error {
+	if err := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{
+		"state": Done, "outcome": Skipped, "dispatch_state": Stopped, "last_error": reason,
+		"stopped_at": now, "updated_at": now, "publish_token": nil, "publish_lease_until": nil,
+		"version": gorm.Expr("version+1"),
+	}).Error; err != nil {
+		return err
+	}
+	t.State, t.Outcome = Done, Skipped
+	if s.Registry[t.Kind].Isolate {
+		if err := s.quarantine(tx, "rpc-task:"+t.ID.String(), &t.ID, reason, nil); err != nil {
+			return err
+		}
+	}
+	if t.ChainID != nil {
+		return finishPlanTask(tx, *t, now)
+	}
+	return nil
+}
+
 // Unknown domain state never triggers destructive compensation or fake failure.
 func (s *Store) stopDirect(tx *gorm.DB, t *Task, reason string, now time.Time) error {
 	if Terminal(t.State) {
 		return nil
 	}
+	if t.ChainID != nil && t.Generation == 0 {
+		return s.skipUnusedDirect(tx, t, reason, now)
+	}
 	if err := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{"state": Stopped, "outcome": NeedsAttention, "last_error": reason, "token": nil, "lease_until": nil, "publish_token": nil, "publish_lease_until": nil, "dispatch_state": "stopped", "stopped_at": now, "updated_at": now, "version": gorm.Expr("version+1")}).Error; err != nil {
 		return err
 	}
 	t.State, t.Outcome = Stopped, NeedsAttention
+	if s.Registry[t.Kind].Isolate {
+		if err := s.quarantine(tx, "rpc-task:"+t.ID.String(), &t.ID, reason, nil); err != nil {
+			return err
+		}
+	}
+	if t.ChainID != nil {
+		return finishPlanTask(tx, *t, now)
+	}
 	if s.AfterTerminal != nil {
 		return s.AfterTerminal(tx, s, *t, NeedsAttention)
 	}
@@ -300,6 +343,16 @@ func (s *Store) failDirect(ctx context.Context, t Task, cause error, permanent b
 }
 
 func (s *Store) recoverDirect(ctx context.Context, limit int, leader ...uuid.UUID) error {
+	// Reserve part of the batch for expired waiting nodes while leaving
+	// budget for active lease/receipt recovery.
+	waitingLimit := max(1, limit/4)
+	if limit > 1 || s.recoveryTurn.Load()%2 == 0 {
+		handled, err := s.expireWaiting(ctx, waitingLimit, leader...)
+		if err != nil {
+			return err
+		}
+		limit -= handled
+	}
 	// Separate predicates match the partial indexes. Rotate the first category
 	// so one busy category cannot indefinitely starve another at the batch limit.
 	groups := [...]struct{ where, order string }{
@@ -399,7 +452,7 @@ func (s *Store) executeDirect(ctx context.Context, t Task, h DirectHandler) (err
 }
 
 func (s *Store) rescheduleDirect(ctx context.Context, t Task, due time.Time) error {
-	if t.Kind != "upload.expire" || !due.After(time.Now()) || !due.Before(t.Deadline) {
+	if !s.Registry[t.Kind].CanDefer || !due.After(time.Now()) || !due.Before(t.Deadline) {
 		return ErrInvalid
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -411,6 +464,6 @@ func (s *Store) rescheduleDirect(ctx context.Context, t Task, due time.Time) err
 		if q.Error != nil {
 			return q.Error
 		}
-		return s.retry(tx, &cur, due, "domain expiry deferred")
+		return s.retry(tx, &cur, due, "domain task deferred")
 	})
 }

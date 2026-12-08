@@ -18,9 +18,11 @@ React 18 + Go（Gin）的私有云盘：目录、分片直传、断点续传、S
                        业务 PG           AI PG
 ```
 
-业务 PG 保存用户、目录、文件、权限、配额、对象世代、用户作业及意图；控制 PG 保存任务状态、投递、预算和租约；AI PG 保存规范源块、父子文本、向量、概览和发布版本。AI 在线角色没有业务 SQL 连接。Elasticsearch、Qdrant、Redis 都是可重建的加速层。Redis 不承担异步调度或选主。
+业务 PG 保存用户、目录、文件、权限、配额和对象世代。控制 PG 保存任务链、依赖、任务状态、投递、预算和租约。AI PG 保存用户 AI 作业、规范源块、父子文本、向量、概览和发布版本。AI 在线角色没有业务 SQL 连接。Elasticsearch、Qdrant、Redis 都是可重建的加速层。Redis 不承担异步调度或选主。
 
-上传字节通过同源 `/storage` 直接进入 MinIO。worker 领取后先查目标库回执，再按需要计算。在业务库或 AI 库提交成果与回执后，worker 向控制库登记完成及后继，再确认 RabbitMQ 通知。MinIO 与外部索引调用在领域事务外执行。
+上传字节通过同源 `/storage` 直接进入 MinIO。worker 领取后先查目标库回执，再按需要计算。在业务库或 AI 库提交成果与回执后，worker 向控制库登记完成，控制库放行已登记的后继，随后 worker 确认 RabbitMQ 通知。MinIO 与外部索引调用在领域事务外执行。
+
+`ai-command` 在 AI PG 提交首建、重建、退役及对应任务计划，`ai-query` 从 AI PG 查询作业。Core 上传成功后最多等待 1 秒尝试首建通知。通知漏掉时可用原重建接口补建。对象回收在业务事务登记退役任务，由 `core-rpc-worker` 独立投递。
 
 全文准备、向量、概览、ES 和 Qdrant 独立执行。文本就绪即可全文检索和问答；向量/概览失败不挡文本。全文请求不调用 embedding，外部投影不可用或版本不完整时回退 AI PG。文件名搜索由 core 处理，AI 关闭时仍可用。
 
@@ -43,7 +45,7 @@ React 18 + Go（Gin）的私有云盘：目录、分片直传、断点续传、S
 
 配置唯一来源是 `deploy/.env`，不要提交。两个模板的键保持一致：[`deploy/.env.example`](deploy/.env.example)、[`deploy/.env.no-ai.example`](deploy/.env.no-ai.example)。默认 fake provider 可验证链路；真实 provider 的凭据仅由需要模型的角色使用。`AI_VECTORS_ENABLED`、`AI_SUMMARY_ENABLED`、`AI_ASK_ENABLED` 可独立关闭；全文准备不要求模型凭据。
 
-AI 默认角色为 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 `parser-svc`。核心角色为 `async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker` 和 `cache-worker`。`--ai-split` 和 `--distributed-workers` 是兼容参数。`aisvc combined` 已退出；`--aisvc-replicas N` 只扩容 `ai-query`。
+启用 AI 时启动 `core-internal`、`core-rpc-worker`、`ai-command`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 `parser-svc`。核心角色为 `async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker` 和 `cache-worker`。`--ai-split` 和 `--distributed-workers` 是兼容参数。`aisvc combined` 已退出；`--aisvc-replicas N` 只扩容 `ai-query`。
 
 ```bash
 ./deploy/up.sh --search-backends --search-indexer # 独立 ES/QD 投影
@@ -59,9 +61,11 @@ AI 默认角色为 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embe
 
 ## 数据库迁移
 
-业务、控制和 AI 库分别执行 `migrate up`、`migrate control up` 和 `migrate ai up`。基线都从 1 开始，分别为 7、3、5 组。空库完成迁移后即可启动服务。
+业务、控制和 AI 库分别执行 `migrate up`、`migrate control up` 和 `migrate ai up`。基线都从 1 开始，分别为 8、4、6 组。空库完成迁移后即可启动服务。
 
 用上一版基线初始化的库也要执行相应的 `up`，移除旧的异步协议字段和触发器，保留任务、AI 对象和回执。这也适用于原业务库 39 和已完成直接执行切换的控制库 7、AI 库 13。更早的库需使用对应发行版处理。基线的 `down-one` 适用于用当前迁移初始化的库。
+
+历史业务库 AI 作业保留在原表。在线作业接口查询 AI PG 接单的作业。
 
 ## 宿主机开发
 
@@ -75,7 +79,7 @@ AI 默认角色为 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embe
 ./deploy/local-run.sh ai-reader-init
 ```
 
-每个进程在独立终端运行 `./deploy/local-run.sh ROLE`，角色见上文；前端运行 `./deploy/local-frontend.sh`。所有宿主机端点从同一份 `.env` 派生，metrics 端口按角色分配 `18083–18100`，可用调用环境 `WORKER_METRICS_ADDR` 覆盖。不要与 Docker 应用进程争用端口。
+每个进程在独立终端运行 `./deploy/local-run.sh ROLE`，角色见上文；前端运行 `./deploy/local-frontend.sh`。所有宿主机端点从同一份 `.env` 派生，metrics 端口按角色分配 `18083–18102`，可用调用环境 `WORKER_METRICS_ADDR` 覆盖。不要与 Docker 应用进程争用端口。
 
 
 ## 验证
@@ -101,7 +105,7 @@ npm run build
 ## 代码入口
 
 - `backend/internal/aisystem`：源/文本/向量/概览、查询、发布、投影、清理、迁移。
-- `backend/internal/core`、`internal/aigateway`：内部权限 RPC、公共 HTTP 适配和业务意图。
+- `backend/internal/core`、`internal/aigateway`：内部权限 RPC、AI 命令调用和公共 HTTP 适配。
 - `backend/internal/asynccontrol`、`asyncjobs`：唯一执行权威、核心提交、后继与旧消息交接。
 - `backend/internal/ai/rag`：父子切片；`backend/parser_worker`：Python 解析器。
 - `backend/api/proto`、`api/openapi.yaml`：契约及生成入口。

@@ -31,6 +31,7 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/serviceauth"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/storageurl"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/tracing"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/expfmt"
 	"google.golang.org/grpc"
@@ -153,6 +154,20 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 		return err
 	}
 	defer sqlDB.Close()
+	if role == "ai-command" {
+		key, err := serviceauth.Public(cfg.AISplit.ProcessingPublicKey)
+		if err != nil {
+			return err
+		}
+		stopMonitor, err := splitMonitor(ctx, cfg, db, nil, logger)
+		if err != nil {
+			return err
+		}
+		defer stopMonitor()
+		svc := &aisystem.Command{DB: db, ProcessingKey: key, Planner: aiPlanner(cfg), TaskLifetime: cfg.Async.TaskLifetime}
+		return serveInternal(ctx, cfg, logger, "ai-command-v2", cfg.AISplit.CommandAddr, cfg.AISplit.CommandAdvertise, cfg.AISplit.CommandToken,
+			"/yunpan.ai.v2.AICommandService/", func(s *grpc.Server) { pbv2.RegisterAICommandServiceServer(s, svc) })
+	}
 	clientMetrics := grpcx.NewMetrics(splitRegistry(ctx), "client")
 	coreConn, closeCore, err := internalClient(cfg, "core-internal-v1", cfg.AISplit.CoreTarget, cfg.AISplit.CoreToken, clientMetrics)
 	if err != nil {
@@ -208,12 +223,6 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 	}
 	defer criticalSQL.Close()
 	store := asyncStore(&dependencies.AsyncSet{Control: ctrl, Critical: critical}, cfg)
-	aisystem.Register(store.Registry)
-	planner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile()}
-	store.PlanCompleted = planner.Completed
-	store.PlanFailure = planner.Failure
-	store.Observe = planner.Observe
-	store.AfterTerminal = planner.Finish
 	broker := asynccontrol.NewBroker(cfg.TaskQueue.URL, cfg.Async.BrokerPrefix)
 	defer broker.Close()
 	stopMonitor, err := splitMonitor(ctx, cfg, db, broker, logger)
@@ -258,7 +267,28 @@ func RunAISplit(ctx context.Context, cfg config.Config, logger *slog.Logger, rol
 		return store.RunDirectWorker(c, broker, q, n, direct, aisystem.IsPermanentComputeError, logger)
 	}
 	if role == "ai-content-worker" {
-		return runAsyncGroup(ctx, func(c context.Context) error { return worker(c, queue, cfg.Async.Concurrency) }, func(c context.Context) error { return worker(c, "ai-maintenance", 1) })
+		return runAsyncGroup(ctx,
+			func(c context.Context) error { return worker(c, queue, cfg.Async.Concurrency) },
+			func(c context.Context) error { return worker(c, "ai-maintenance", 1) },
+			func(c context.Context) error {
+				return store.RunModule(c, "ai-job-reconcile", cfg.App.InstanceID, func(live context.Context, _ uuid.UUID) error {
+					for live.Err() == nil {
+						bounded, cancel := context.WithTimeout(live, 5*time.Second)
+						err := aisystem.ReconcileJobs(bounded, db, store, 64)
+						if err == nil {
+							err = aisystem.MaintainTaskPlans(bounded, db, store, 100, cfg.Async.DetailRetention)
+						}
+						cancel()
+						if err != nil {
+							return err
+						}
+						if !asynccontrol.Pause(live, time.Second) {
+							break
+						}
+					}
+					return live.Err()
+				}, logger)
+			})
 	}
 	return worker(ctx, queue, cfg.Async.Concurrency)
 }
@@ -373,7 +403,7 @@ func splitClientOptions(cfg config.Config, name string, metrics ...*grpcx.Metric
 		timeout = cfg.Parser.CallTimeout
 	}
 	attempts := cfg.AIService.SearchMaxAttempts
-	if name == "parser" {
+	if name == "parser" || name == "ai-command-v2" {
 		attempts = 1
 	} // Parsing can be expensive; task budgets own retries.
 	var metric *grpcx.Metrics

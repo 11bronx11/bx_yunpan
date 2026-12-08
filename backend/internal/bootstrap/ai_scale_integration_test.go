@@ -147,8 +147,8 @@ func runAIScaleChecks(t *testing.T, ctx context.Context, cfg config.Config, cont
 	}{
 		{aidb, "SELECT count(*) FROM (SELECT task_id FROM ai_commit_receipts GROUP BY task_id HAVING count(*)<>1) r", &duplicateReceipts},
 		{aidb, "SELECT count(*) FROM ai_objects o JOIN ai_embedding_sets s ON s.id=o.active_embedding_set_id WHERE s.content_version_id<>o.active_content_version_id", &mismatchedVectors},
-		{aidb, "SELECT count(*) FROM ai_artifact_manifests", &genericArtifacts},
-		{control, "SELECT count(*) FROM results", &oldResults},
+		{aidb, "SELECT count(*) FROM pg_class WHERE oid=to_regclass('ai_artifact_manifests')", &genericArtifacts},
+		{control, "SELECT count(*) FROM pg_class WHERE oid=to_regclass('results')", &oldResults},
 	}
 	for _, check := range checks {
 		if err := check.db.Raw(check.sql).Scan(check.count).Error; err != nil || *check.count != 0 {

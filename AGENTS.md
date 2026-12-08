@@ -42,7 +42,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-初始迁移分为业务库 `backend/migrations`（1–7）、控制库 `backend/control-migrations`（1–3）和 AI 库 `backend/ai-migrations`（1–5）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
+初始迁移分为业务库 `backend/migrations`（1–8）、控制库 `backend/control-migrations`（1–4）和 AI 库 `backend/ai-migrations`（1–6）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version
@@ -91,23 +91,26 @@ python3 -m unittest parser_worker.test_parsers -v
 ./deploy/local-frontend.sh        # :3000
 ```
 
-`local-run.sh` 和 `local-frontend.sh` 从 `deploy/.env` 派生宿主机地址，包括 RabbitMQ、业务只读 PG 和控制 PG；不要另外维护配置。默认宿主机 metrics 端口由角色分配为 18083–18100，可用调用环境中的 `WORKER_METRICS_ADDR` 覆盖。`worker` 只是 `async-control` 的兼容别名，不再启动计算角色。
+`local-run.sh` 和 `local-frontend.sh` 从 `deploy/.env` 派生宿主机地址，包括 RabbitMQ、业务只读 PG 和控制 PG；不要另外维护配置。默认宿主机 metrics 端口由角色分配为 18083–18102，可用调用环境中的 `WORKER_METRICS_ADDR` 覆盖。`worker` 只是 `async-control` 的兼容别名，不再启动计算角色。
+
 ## 架构
 
 ### 进程与部署形态
 
 `backend/` 是一个 Go module。`cmd/*` 的入口装配在 `internal/bootstrap`。业务 PG 是唯一业务事实源；独立控制 PG 是唯一任务执行权威。MinIO 保存字节；Redis、Elasticsearch、Qdrant 是可重建的加速层。控制库可以位于独立 PG 实例，测试使用同一实例的两个数据库不等于实例资源隔离。
 
-核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。核心部署同时启动 `cache-worker`，AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。AI 默认是 `core-internal`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
+核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。核心部署同时启动 `cache-worker`，AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。启用 AI 时启动 `core-internal`、`core-rpc-worker`、`ai-command`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
 
-核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control/管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 在线角色只连接独立 AI PG，通过 core RPC 获取权限、对象和短期授权；没有业务 SQL 池。query 仅能读发布视图；AI worker/projector 使用 `AI_COMMIT_DSN` 同时写 staging 和发布。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
+核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control/管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 命令和查询访问 AI PG，AI worker 和 projector 另使用控制 PG 和 RabbitMQ 执行任务。AI 通过 core RPC 获取权限、对象和短期授权。query 仅读发布视图。AI 命令、worker 和 projector 使用 `AI_COMMIT_DSN` 提交作业、staging 或发布结果。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
 
 ### 异步链路与修改入口
+
+Core 和 AI 在本库发布 `task.plan.v1`，Relay 按可信来源校验任务域。`asynccontrol/chains.go` 负责一次接收整链、依赖和等待节点。控制 PG 确认成功后放行已登记后继。AI worker 从本库回执解析前置版本，AI PG 汇总用户作业。
 
 1. `outbox.AddTyped` 在事实事务内写 `outbox_events`。`asynccontrol.Relay` 用同语句快照的 `xmin` 和 `(event_xid, seq)` 索引读取。inbox、任务、来源及读取位点在控制库同事务接管。
 2. 任务契约和预算在 `asynccontrol/model.go`，核心订阅在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`，共享载荷在 `asyncprotocol`。新增类型还要同步领域提交函数。
 3. 控制库在 `tasks` 内保存投递状态、计算预算、总期限和执行租约。调度器共用 `scheduler` 主租约并分开运行投递和恢复。MQ 的工作通知使用 `bx.async.v3.work.<queue>`，发到 worker 的并发和 prefetch 按消费者限制。
-4. worker 领取后查稳定领域回执。查不到时计算并提交领域事务。查到回执或首次提交之后，调用 `Store.Complete` 登记结论、后继和作业引用，再 ACK。最后一次只读恢复无法确认提交时停止为 `needs_attention`。
+4. worker 领取后查稳定领域回执。查不到时计算并提交领域事务。查到回执或首次提交之后，调用 `Store.Complete` 登记结论，控制库放行已登记的后继，再 ACK。最后一次只读恢复无法确认提交时停止为 `needs_attention`。
 5. 核心提交入口在 upload/objectstore/media 的 `async_commit.go` 或 `async.go`。AI 在本地事务发布类型化计算值和回执。事务内的对象存储和外部搜索请求由 worker 在领域事务外执行。
 6. gc-worker 的命令消费者负责核心命令，后台循环提供上传到期扫描和业务 outbox 留存。业务 `storage_operations` 保存意图与提交结论。控制库维护限制历史明细体量，保留终态屏障和预算。
 7. `async-admin inspect` 定位任务。`redo` 校验当前前提并创建留痕子任务。领域回执与已有停止结论持续保留。
@@ -118,7 +121,7 @@ python3 -m unittest parser_worker.test_parsers -v
 
 创建、完成、中止这几个请求只改 PostgreSQL 状态，对 MinIO 的调用都由 worker 完成，所以一次分片上传是被异步任务一步步推进的：
 
-`Create`（会话 `initializing`，登记 `multipart.create` 操作）→ upload 队列建好 multipart → 客户端传分片并确认 → `Complete`（`completing`，登记 `multipart.complete` 操作）→ `verifying`，发出 `object.verify_requested` → object 队列只校验 SHA-256/大小 → object worker 提交时校验前提，必要时登记安全世代复制 → upload 队列复制字节 → upload worker 建 entry、加引用、结算配额，并发出 `file.created` 和 `object.ready` → media worker 计算并发布缩略图；AI 角色建索引。
+`Create`（会话 `initializing`，登记 `multipart.create` 操作）→ upload 队列建好 multipart → 客户端传分片并确认 → `Complete`（`completing`，登记 `multipart.complete` 操作）→ `verifying`，发出 `object.verify_requested` → object 队列只校验 SHA-256/大小 → object worker 提交时校验前提，必要时登记安全世代复制 → upload 队列复制字节 → upload worker 建 entry、加引用、结算配额，并发出 `file.created` 和 `object.ready` → media worker 计算并发布缩略图。Core 在上传提交后调用 `ai-command EnsureIndex`，AI 从自己的任务 Outbox 启动索引链。
 
 引用归零的对象由 `object.gc_requested` 延迟回收，延迟由 `OBJECT_GC_DELAY` 控制，默认 24h。先由 gc-worker 的命令消费者授权进入 deleting，GC 删除对应世代字节后，再由 gc-worker 提交 deleted。暂存仅对 `staging/` 配过期规则；MinIO 省略 multipart lifecycle 时，使用操作专属 key 的延迟 sweep 和原生 stale-upload 兜底，不给正式 compute 输出设置自动过期。
 
@@ -126,8 +129,8 @@ python3 -m unittest parser_worker.test_parsers -v
 
 - API 的 `aigateway` 走 ai/v2 gRPC + etcd resolver；`core-internal` 提供带服务身份和 scope/processing grant 的 core/v1 RPC。AI 无业务 SQL、跨库 JOIN 或业务作业写连接。
 - `AI_ENABLED=false` 时内容搜索/问答/重建返回 503，core 文件名搜索仍可用。文本准备不要求模型；`AI_VECTORS_ENABLED`、`AI_SUMMARY_ENABLED`、`AI_ASK_ENABLED` 各自开关。
-- 控制 effect target 分 core / AI；AI worker 在 AI 库发布成果并写回执，控制确认时在同一事务登记后继。
-- `aisystem/planner.go`、`compute.go`、`publish.go`、`projection.go`、`query.go` 分别负责计划、计算、发布、独立 ES/QD 投影、检索问答。source、text、vectors、summary 的 desired seq 和 active pointer 分开，失败快照不能覆盖新成功。
+- 控制 effect target 分 core / AI；AI worker 在 AI 库发布成果并写回执，控制确认时放行已登记的后继。
+- `aisystem/task_plan.go`、`compute.go`、`direct.go`、`direct_projection.go`、`query.go` 分别负责计划、计算、发布、独立 ES/QD 投影、检索问答。source、text、vectors、summary 的 desired seq 和 active pointer 分开，失败快照不能覆盖新成功。
 - 独立父子片由 `ai/rag/parent_child.go` 生成，子文本不要求向量。全文请求不调用模型；semantic 需要兼容 query embedding，hybrid 可文本降级。外部投影读必须有 AI PG active/coverage 证明，失败回退 PG。
 - scope 先由 core 校验、分页后参与召回；reranker/模型之前及返回证据前回验。最多 50 个指定文件，不设每文件最多两片；引用含 source/content/parent/child 版本。普通 RAG 不代表全文穷尽分析。
 - `parser-svc` 拉起 Python `parser_worker.server`；保留文本、PDF、DOCX、CSV、XLSX 等现有能力，不宣称 PPTX、旧 DOC/PPT 或 OCR 已完整支持。图片缩略图仍走原 media 链。

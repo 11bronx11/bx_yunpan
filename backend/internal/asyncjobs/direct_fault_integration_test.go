@@ -17,6 +17,7 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
+	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -62,26 +63,11 @@ func TestDirectCoreProcessSIGKILLPreservesQuotaAndReceipt(t *testing.T) {
 			if err := c.Control.DB.First(&old, "id=?", notices[0].TaskID).Error; err != nil {
 				t.Fatal(err)
 			}
-			var controlSchema, businessSchema string
-			if err := c.Control.DB.Raw("SELECT current_schema()").Scan(&controlSchema).Error; err != nil {
-				t.Fatal(err)
-			}
+			var businessSchema string
 			if err := c.Business.Raw("SELECT current_schema()").Scan(&businessSchema).Error; err != nil {
 				t.Fatal(err)
 			}
-			controlURL, _ := url.Parse(os.Getenv("TEST_CONTROL_POSTGRES_DSN"))
-			q := controlURL.Query()
-			q.Set("search_path", controlSchema+",public")
-
-			controlURL.RawQuery = q.Encode()
-			control, err := gorm.Open(postgres.Open(controlURL.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-			if err != nil {
-				t.Fatal("direct test control connection unavailable")
-			}
-			cp, _ := control.DB()
-			defer cp.Close()
-			c.Control = asynccontrol.New(control)
-			c.Control.ProtocolVersion = 3
+			c.Control = asynccontrol.New(testdb.Control(t))
 			task, err := c.Control.Ensure(ctx, asynccontrol.Spec{Kind: old.Kind, SemanticKey: "direct-crash:" + old.SemanticKey, OwnerKey: old.OwnerKey, ResourceKey: old.ResourceKey, ShardKey: old.ShardKey, Input: json.RawMessage(old.Input)}, "crash-fixture")
 			if err != nil {
 				t.Fatal(err)
@@ -113,7 +99,7 @@ func TestDirectCoreProcessSIGKILLPreservesQuotaAndReceipt(t *testing.T) {
 			}
 			businessURL, _ := url.Parse(os.Getenv("TEST_POSTGRES_DSN"))
 			app := "core-direct-crash-" + task.ID.String()
-			q = businessURL.Query()
+			q := businessURL.Query()
 			q.Set("search_path", businessSchema+",public")
 			q.Set("application_name", app)
 			businessURL.RawQuery = q.Encode()

@@ -83,12 +83,16 @@ export RABBITMQ_URL="${RABBITMQ_URL//@rabbitmq:5672/@${infra_host}:${RABBITMQ_PO
 # AI role endpoints derive from the same deploy/.env values.
 CORE_INTERNAL_GRPC_ADDR=${CORE_INTERNAL_GRPC_ADDR:-:51053}
 AI_QUERY_GRPC_ADDR=${AI_QUERY_GRPC_ADDR:-:51054}
+AI_COMMAND_GRPC_ADDR=${AI_COMMAND_GRPC_ADDR:-:51055}
 export CORE_INTERNAL_GRPC_ADDR="${app_host}:${CORE_INTERNAL_GRPC_ADDR##*:}"
 export CORE_INTERNAL_TARGET="${proxy_app_host}:${CORE_INTERNAL_GRPC_ADDR##*:}"
 export CORE_INTERNAL_ADVERTISE_ADDR="$CORE_INTERNAL_TARGET"
 export AI_QUERY_GRPC_ADDR="${app_host}:${AI_QUERY_GRPC_ADDR##*:}"
 export AI_QUERY_TARGET="${proxy_app_host}:${AI_QUERY_GRPC_ADDR##*:}"
 export AI_QUERY_ADVERTISE_ADDR="$AI_QUERY_TARGET"
+export AI_COMMAND_GRPC_ADDR="${app_host}:${AI_COMMAND_GRPC_ADDR##*:}"
+export AI_COMMAND_TARGET="${proxy_app_host}:${AI_COMMAND_GRPC_ADDR##*:}"
+export AI_COMMAND_ADVERTISE_ADDR="$AI_COMMAND_TARGET"
 export AI_QUERY_DSN="${AI_QUERY_DSN:-postgres://yunpan_ai_query:${AI_QUERY_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_COMPUTE_DSN="${AI_COMPUTE_DSN:-postgres://yunpan_ai_compute:${AI_COMPUTE_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_COMMIT_DSN="${AI_COMMIT_DSN:-postgres://yunpan_ai_commit:${AI_COMMIT_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"

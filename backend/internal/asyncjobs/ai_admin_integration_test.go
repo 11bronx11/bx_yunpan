@@ -22,7 +22,7 @@ import (
 func TestAIRedoRenewsGrantAndRetainsStoppedBudget(t *testing.T) {
 	business, control := testdb.Business(t), testdb.LegacyControl(t)
 	s := asynccontrol.NewLegacy(control)
-	aisystem.Register(s.Registry)
+	aisystem.RegisterLegacy(s.Registry)
 	ctx := context.Background()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

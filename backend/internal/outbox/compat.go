@@ -86,9 +86,6 @@ func AddTyped(ctx context.Context, tx *gorm.DB, input eventcontract.EnvelopeInpu
 	if err := AddEnvelopeContext(ctx, tx, envelope); err != nil {
 		return err
 	}
-	if input.EventType == eventcontract.EventObjectReadyV1 {
-		return ReadyAIIntent(ctx, tx, input.AggregateID)
-	}
 	return nil
 }
 

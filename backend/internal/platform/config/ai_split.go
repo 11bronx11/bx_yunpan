@@ -12,6 +12,7 @@ import (
 )
 
 type AISplit struct {
+	CommandAddr, CommandAdvertise, CommandTarget, CommandToken                    string
 	Ask                                                                           bool
 	ProjectionNamespace, TextIndexEpoch, VectorIndexEpoch                         string
 	TLS                                                                           serviceauth.TLS
@@ -27,6 +28,8 @@ type AISplit struct {
 
 func loadAISplit() AISplit {
 	return AISplit{
+		CommandAddr: env("AI_COMMAND_GRPC_ADDR", ":51055"), CommandAdvertise: env("AI_COMMAND_ADVERTISE_ADDR", "ai-command:51055"),
+		CommandTarget: env("AI_COMMAND_TARGET", "ai-command:51055"), CommandToken: env("AI_COMMAND_SERVICE_TOKEN", ""),
 		Ask:                 envBool("AI_ASK_ENABLED", true),
 		ProjectionNamespace: env("AI_PROJECTION_NAMESPACE", "bx-ai"), TextIndexEpoch: env("AI_TEXT_INDEX_EPOCH", env("SEARCH_INDEX_EPOCH", "v1")), VectorIndexEpoch: env("AI_VECTOR_INDEX_EPOCH", env("SEARCH_INDEX_EPOCH", "v1")),
 		TLS:      serviceauth.TLS{CA: env("INTERNAL_GRPC_TLS_CA", ""), Cert: env("INTERNAL_GRPC_TLS_CERT", ""), Key: env("INTERNAL_GRPC_TLS_KEY", ""), ServerName: env("INTERNAL_GRPC_TLS_SERVER_NAME", "")},
@@ -45,7 +48,7 @@ func (c Config) AIProfile() aiprotocol.Profile {
 }
 
 func isSplitRole(role string) bool {
-	return role == "core-internal" || role == "ai-query" || role == "ai-committer" || strings.HasPrefix(role, "ai-") && strings.HasSuffix(role, "-worker") || role == "ai-text-projector" || role == "ai-vector-projector"
+	return role == "core-internal" || role == "ai-query" || role == "ai-command" || role == "ai-committer" || strings.HasPrefix(role, "ai-") && strings.HasSuffix(role, "-worker") || role == "ai-text-projector" || role == "ai-vector-projector"
 }
 
 func (c Config) validateAISplit() error {
@@ -83,6 +86,12 @@ func (c Config) validateAISplit() error {
 	}
 	if c.AI.RequestTimeout <= 0 || a.ReadTimeout <= 0 {
 		return errors.New("AI model and core read timeouts must be positive")
+	}
+	if c.Role == "ai-command" {
+		if a.CommandToken == "" || a.CommandAddr == "" {
+			return errors.New("AI command service identity and address required")
+		}
+		return c.Async.validateRuntime()
 	}
 	needsModel := (c.Role == "ai-embedding-worker" && a.Vectors) || (c.Role == "ai-summary-worker" && a.Summary) || (c.Role == "ai-query" && (a.Ask || a.Vectors || c.AI.RerankEnabled))
 	if needsModel && c.AI.Provider == "dashscope" && c.AI.APIKey == "" {

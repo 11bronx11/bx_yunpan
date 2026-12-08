@@ -112,7 +112,11 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 		}
 		object, err := s.objects.FindByHashWith(tx, out.SHA256, out.Size)
 		if err == nil {
-			return decision, s.finishAsync(tx, session, object)
+			if err := s.finishAsync(tx, session, object); err != nil {
+				return decision, err
+			}
+			decision.PublishedObjectID, decision.PublishedGeneration = object.ID, object.ContentGeneration
+			return decision, nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return decision, err
@@ -171,6 +175,7 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 		if err := s.finishAsync(tx, session, object); err != nil {
 			return decision, err
 		}
+		decision.PublishedObjectID, decision.PublishedGeneration = object.ID, object.ContentGeneration
 	case storageops.MultipartAbort:
 		if session.StorageUploadID == in.UploadID {
 			if err := tx.Model(&session).Update("storage_upload_id", "").Error; err != nil {

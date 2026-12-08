@@ -87,7 +87,7 @@ func TestDirectAICrashProcessHelper(t *testing.T) {
 	s := asynccontrol.New(open("AI_DIRECT_CONTROL_DSN"))
 	s.ProtocolVersion = 3
 	s.Lease = 3 * time.Second
-	Register(s.Registry)
+	RegisterLegacy(s.Registry)
 	planner := &Planner{}
 	s.PlanCompleted, s.Observe, s.AfterTerminal = planner.Completed, planner.Observe, planner.Finish
 	p := &Publisher{DB: open("AI_DIRECT_AI_DSN"), Control: s}

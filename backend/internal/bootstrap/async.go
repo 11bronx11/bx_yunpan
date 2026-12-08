@@ -11,31 +11,33 @@ import (
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"gorm.io/gorm"
 
+	"github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aisystem"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asyncjobs"
-	"github.com/11bronx11/bx_yunpan/backend/internal/asyncprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/drive"
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/media"
 	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
-	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dependencies"
-	"github.com/11bronx11/bx_yunpan/backend/internal/platform/serviceauth"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/tracing"
 	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
 )
 
+func aiPlanner(cfg config.Config) aisystem.Planner {
+	return aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(),
+		TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile()}
+}
+
 func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.Store {
 	s := asynccontrol.New(deps.Control)
-	s.PlanAbandoned = asyncjobs.AbandonedOutputs(cfg.Async.OutputSafety)
 	s.Critical = deps.Critical
 	s.MaxAttempts = cfg.Async.MaxAttempts
 	s.MaxDispatches = cfg.Async.MaxDispatches
+	aisystem.Register(s.Registry)
 	for k, d := range s.Registry {
 		d.Lifetime = cfg.Async.TaskLifetime
 		s.Registry[k] = d
@@ -46,19 +48,12 @@ func asyncStore(deps *dependencies.AsyncSet, cfg config.Config) *asynccontrol.St
 	s.RetryBase = cfg.Async.RetryBase
 	s.RetryCap = cfg.Async.RetryCap
 	s.CommitWindow = cfg.Async.CommitWindow
-	aisystem.Register(s.Registry)
-	planner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile()}
-	s.PlanCompleted = planner.Completed
-	s.PlanFailure = planner.Failure
-	s.Observe = planner.Observe
-	s.AfterTerminal = planner.Finish
 	return s
 }
 
 // RunAsync wires only the dependencies required by one explicit role. Core
 // workers use separate read and domain-write pools; control stays read-only.
 func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role string) error {
-	ctx = outbox.WithAIProfile(ctx, cfg.AISplit.ProfileID, cfg.AISplit.ProfileRevision)
 	shutdown, err := tracing.Setup(ctx, cfg.Tracing, "bx-"+role)
 	if err != nil {
 		return err
@@ -82,14 +77,13 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 	defer closeMonitor()
 	switch role {
 	case "async-control":
-		processingKey, err := serviceauth.Private(cfg.AISplit.ProcessingSigningSeed)
-		if err != nil && cfg.AI.Enabled {
-			return err
-		}
-		aiPlanner := &aisystem.Planner{ProjectionBackends: cfg.Search.WriteBackends, TextEpoch: cfg.AITextEpoch(), VectorEpoch: cfg.AIVectorEpoch(), TargetNamespace: cfg.AISplit.ProjectionNamespace, TargetEpoch: cfg.AIProjectionEpoch(), Profile: cfg.AIProfile(), ProcessingKey: processingKey}
-		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: (&asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion, Read: deps.Read, AI: cfg.AI.Enabled, Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety, AIIntent: aiPlanner.Intent}).Plan}
+		planner := &asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion, Read: deps.Read,
+			Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety}
+		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", PlanDomain: asynccontrol.EffectCore,
+			Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: planner.Plan}
 		return runAsyncGroup(ctx,
 			func(c context.Context) error { return runAICacheRelay(c, cfg, s, logger) },
+			func(c context.Context) error { return runAITaskRelay(c, cfg, s, logger) },
 			func(c context.Context) error {
 				return relay.Run(c, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
 			},
@@ -109,6 +103,17 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 				}, logger)
 			},
 		)
+	case "core-rpc-worker":
+		conn, cleanup, err := internalClient(cfg, "ai-command-v2", cfg.AISplit.CommandTarget, cfg.AISplit.CommandToken)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		defer conn.Close()
+		worker := &asyncjobs.RPCWorker{Committer: &asyncjobs.Committer{Business: deps.Business, Control: s}, AI: pbv2.NewAICommandServiceClient(conn)}
+		return s.RunDirectWorker(ctx, broker, "core-rpc", cfg.Async.Concurrency, worker, func(err error) bool {
+			return errors.Is(err, asynccontrol.ErrInvalid) || errors.Is(err, asynccontrol.ErrConflict)
+		}, logger)
 	case "cache-worker":
 		return runCacheWorker(ctx, cfg, deps, s, broker, logger)
 	case "upload-worker", "object-worker", "media-worker", "gc-worker":
@@ -127,8 +132,16 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 		objects := objectstore.NewService(deps.Business)
 		quota := identity.NewService(deps.Business, nil, nil, cfg.Identity.DefaultQuotaBytes)
 		uploads := upload.NewService(deps.Business, nil, nil, cfg.Storage.Bucket, drive.NewService(deps.Business), objects, quota, cfg.Upload)
-		applier := &asyncjobs.Committer{Business: deps.Business, Control: s, Upload: uploads, Objects: objects, Media: media.NewService(deps.Business, objects, nil, nil, cfg.Storage.Bucket, cfg.Storage.ReadURLTTL), GCDelay: cfg.Outbox.GCDelay, Auxiliary: commitAuxiliary}
-		computer := &asyncjobs.Computer{Control: s, Read: deps.Read, Storage: storage}
+		applier := &asyncjobs.Committer{Business: deps.Business, Control: s, Upload: uploads, Objects: objects, Media: media.NewService(deps.Business, objects, nil, nil, cfg.Storage.Bucket, cfg.Storage.ReadURLTTL), GCDelay: cfg.Outbox.GCDelay}
+		if cfg.AI.Enabled && (role == "upload-worker" || role == "object-worker") {
+			notifier, cleanup, err := newIndexNotifier(cfg, deps.Read)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+			applier.IndexAfterCommit = indexAfterCommit(notifier, logger, nil)
+		}
+		computer := &asyncjobs.Computer{Control: s, Read: deps.Read, Storage: storage, OutputWriter: deps.Business, OutputSafety: cfg.Async.OutputSafety}
 		queue := map[string]string{"upload-worker": "upload", "object-worker": "object", "media-worker": "media", "gc-worker": "gc"}[role]
 		direct := &asyncjobs.DirectWorker{Computer: computer, Committer: applier}
 		permanent := func(err error) bool { return errors.Is(err, asynccontrol.ErrInvalid) }
@@ -146,6 +159,9 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 					bounded, cancel := context.WithTimeout(live, 5*time.Second)
 					err := asyncjobs.MaintainEvents(bounded, deps.Business, s, 100, cfg.Async.DetailRetention)
 					if err == nil {
+						err = asyncjobs.MaintainPrivateOutputs(bounded, deps.Business, s, 100)
+					}
+					if err == nil {
 						err = mutation.Maintain(bounded, deps.Business, 100)
 					}
 					cancel()
@@ -162,7 +178,7 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 			return s.RunModule(c, "expiry-scan", cfg.App.InstanceID, func(live context.Context, token uuid.UUID) error {
 				for live.Err() == nil {
 					bounded, cancel := context.WithTimeout(live, 5*time.Second)
-					err := s.ScanExpiry(bounded, deps.Read, token, cfg.Async.ScanBatch)
+					err := asyncjobs.ScanExpiry(bounded, s, deps.Read, token, cfg.Async.ScanBatch)
 					cancel()
 					if err != nil {
 						return err
@@ -196,28 +212,4 @@ func runAsyncGroup(ctx context.Context, fns ...func(context.Context) error) erro
 		return nil
 	}
 	return err
-}
-
-func commitAuxiliary(tx *gorm.DB, t asynccontrol.Task, in asyncprotocol.Input, out asyncprotocol.Output) (asyncprotocol.Decision, error) {
-	d := asyncprotocol.Decision{Outcome: asynccontrol.Succeeded}
-	if t.Kind != "ai.reprocess" {
-		return d, asynccontrol.ErrInvalid
-	}
-	status := "succeeded"
-	var code any
-	var message any
-	if out.Convergence || out.Error != "" {
-		status = "failed"
-		d.Outcome = asynccontrol.Failed
-		code = "ai.reprocess_failed"
-		message = out.Error
-	}
-	q := tx.Table("async_tasks").Where("id=? AND owner_id=? AND resource_id=?", in.EventID, in.OwnerID, in.ObjectID).Updates(map[string]any{"status": status, "progress": 100, "error_code": code, "error_message": message, "version": gorm.Expr("version+1"), "updated_at": gorm.Expr("clock_timestamp()")})
-	if q.Error != nil {
-		return d, q.Error
-	}
-	if q.RowsAffected != 1 {
-		return d, asynccontrol.ErrConflict
-	}
-	return d, nil
 }

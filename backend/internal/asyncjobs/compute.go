@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"gorm.io/gorm"
@@ -19,10 +20,12 @@ import (
 )
 
 type Computer struct {
-	Control   *asynccontrol.Store
-	Read      *gorm.DB
-	Storage   *minio.Client
-	Auxiliary func(context.Context, asynccontrol.Task, asyncprotocol.Input) error
+	Control      *asynccontrol.Store
+	Read         *gorm.DB
+	OutputWriter *gorm.DB
+	OutputSafety time.Duration
+	Storage      *minio.Client
+	Auxiliary    func(context.Context, asynccontrol.Task, asyncprotocol.Input) error
 }
 
 func (c *Computer) Compute(ctx context.Context, t asynccontrol.Task) (asyncprotocol.Output, error) {
@@ -186,7 +189,10 @@ func (c *Computer) Compute(ctx context.Context, t asynccontrol.Task) (asyncproto
 
 func (c *Computer) recordOutput(ctx context.Context, t asynccontrol.Task, bucket, key string) error {
 	if t.IsDirect() {
-		return nil
+		if c.OutputWriter == nil {
+			return nil
+		}
+		return recordPrivateOutput(c.OutputWriter.WithContext(ctx), t, bucket, key, c.OutputSafety)
 	}
 	return c.Control.RecordOutput(ctx, t, bucket, key)
 }

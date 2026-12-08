@@ -7,6 +7,7 @@ service AIQueryService {
  rpc Ask(AskRequest) returns (AskResponse);
  rpc BatchCapabilities(BatchCapabilitiesRequest) returns (BatchCapabilitiesResponse);
  rpc GetOverview(GetOverviewRequest) returns (OverviewResponse);
+ rpc GetJob(GetJobRequest) returns (GetJobResponse);
  rpc GetCacheDomain(CacheDomainRequest) returns (CacheDomainResponse);
 }
 message Scope { string mode=1; repeated string file_ids=2; string folder_id=3; bool include_subfolders=4; string snapshot_id=5; }
@@ -32,3 +33,16 @@ message OverviewResponse { string file_id=1; Capabilities capabilities=2; string
 message ReadCacheEvidence { string epoch=1; string revision=2; string observed_at=3; string valid_until=4; string identity=5; string object_id=6; string content_generation=7; }
 message CacheDomainRequest {}
 message CacheDomainResponse { string epoch=1; bool conditional_enabled=2; int64 configuration_revision=3; string database_time=4; }
+
+message GetJobRequest { string job_id=1; string grant=2; }
+message GetJobResponse {
+ string id=1;
+ string status=2;
+ int32 progress=3;
+ string task_type=4;
+ string error_code=5;
+ string error_message=6;
+ repeated string requested_targets=7;
+ map<string,string> capability_outcomes=8;
+ map<string,string> result_version_refs=9;
+}

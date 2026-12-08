@@ -70,8 +70,11 @@ func (c *Computer) ComputeValue(ctx context.Context, t asynccontrol.Task) (value
 	defer func() {
 		slog.InfoContext(ctx, "AI computation completed", "task_id", t.ID, "request_id", in.Intent.RequestID, "job_id", in.Intent.JobID, "object_id", in.Intent.ObjectID, "content_generation", in.Intent.ContentGeneration, "kind", t.Kind, "duration_ms", time.Since(started).Milliseconds(), "failed", computeErr != nil)
 	}()
-	if err != nil || (t.Kind != "ai.artifact.gc" && in.Operation != "retire" && in.Intent.Validate() != nil) || (!computeProfileCompatible(t.Kind, in.Profile, c.Profile, in.Intent.MediaType) && in.Operation != "delete" && in.Operation != "retire") {
+	if err != nil || (t.Kind != "ai.artifact.gc" && in.Operation != "retire" && in.Operation != "delete" && in.Intent.Validate() != nil) || (!computeProfileCompatible(t.Kind, in.Profile, c.Profile, in.Intent.MediaType) && in.Operation != "delete" && in.Operation != "retire") {
 		return nil, asynccontrol.ErrInvalid
+	}
+	if err := resolveBuildInputs(c.DB.WithContext(ctx), &in); err != nil {
+		return nil, err
 	}
 	// Targeted rebuilds wait for their immutable prerequisites. They must not
 	// create a second source for the same source sequence while initial parsing runs.
@@ -102,7 +105,11 @@ func (c *Computer) ComputeValue(ctx context.Context, t asynccontrol.Task) (value
 		if c.Core == nil || (!aiprotocol.VisionImage(in.Intent.MediaType) && c.Parser == nil) {
 			return nil, errors.New("ai.source.unavailable")
 		}
-		obj, err := c.Core.GetObjectForProcessing(ctx, &pb.ProcessingRequest{Grant: in.ProcessingGrant, InputIdentity: aiprotocol.HashJSON(in.Intent), IntentId: in.Intent.RequestID.String(), ObjectId: in.Intent.ObjectID.String(), ContentGeneration: in.Intent.ContentGeneration})
+		identity := ""
+		if !in.ObjectGrant {
+			identity = aiprotocol.HashJSON(in.Intent)
+		}
+		obj, err := c.Core.GetObjectForProcessing(ctx, &pb.ProcessingRequest{Grant: in.ProcessingGrant, InputIdentity: identity, IntentId: in.Intent.RequestID.String(), ObjectId: in.Intent.ObjectID.String(), ContentGeneration: in.Intent.ContentGeneration})
 		if err != nil {
 			return nil, err
 		}

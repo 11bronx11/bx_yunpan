@@ -161,7 +161,7 @@ func TestDirectSchemaRunsTasks(t *testing.T) {
 		t.Fatal(e)
 	}
 	var count int64
-	if e := s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 9 {
+	if e := s.DB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 12 {
 		t.Fatal("control table count", count, e)
 	}
 	task, e := s.Ensure(ctx, spec("new-task"), "contract-test")

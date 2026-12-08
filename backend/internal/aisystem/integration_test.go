@@ -74,7 +74,7 @@ func schemaDatabases(t *testing.T, root, protocol string) (*gorm.DB, *asynccontr
 	if protocol == "v2" {
 		store = asynccontrol.NewLegacy(control)
 	}
-	Register(store.Registry)
+	RegisterLegacy(store.Registry)
 	p := &Planner{}
 	store.PlanContinuations = p.Continuations
 	store.PlanFailure = p.Failure

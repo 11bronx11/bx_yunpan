@@ -26,7 +26,7 @@ model=json.loads(subprocess.check_output(base+['config','--format','json'],env=e
 required={'api','async-control','upload-worker','object-worker','media-worker','gc-worker','cache-worker'}
 appenv=model['services']['api']['environment']
 if appenv.get('AI_ENABLED','true')=='true':
-    required.update({'core-internal','ai-query','ai-content-worker','ai-embedding-worker','ai-summary-worker'})
+    required.update({'core-internal','core-rpc-worker','ai-command','ai-query','ai-content-worker','ai-embedding-worker','ai-summary-worker'})
     if appenv.get('PARSER_REMOTE_ENABLED','true')=='true': required.add('parser-svc')
 if appenv.get('AI_ENABLED','true')=='true' and (appenv.get('SEARCH_INDEX_ENABLED')=='true' or 'elasticsearch' in running):
     if appenv.get('SEARCH_ES_ENDPOINT'):required.add('ai-text-projector')

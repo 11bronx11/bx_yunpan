@@ -182,7 +182,7 @@ func TestAIAckProcessHelper(t *testing.T) {
 	}
 	s := asynccontrol.NewLegacy(open("AI_DEEP_CONTROL_DSN"))
 	s.Lease = 3 * time.Second
-	Register(s.Registry)
+	RegisterLegacy(s.Registry)
 	planner := &Planner{}
 	s.PlanContinuations = planner.Continuations
 	s.PlanFailure = planner.Failure
@@ -352,7 +352,7 @@ func TestAIProductionLoopsSIGKILLBeforeACK(t *testing.T) {
 			}
 			replayStore := asynccontrol.NewLegacy(openReplay(scopedControlConnection(t, s)))
 			replayStore.Lease = s.Lease
-			Register(replayStore.Registry)
+			RegisterLegacy(replayStore.Registry)
 			replayStore.PlanContinuations, replayStore.PlanFailure = s.PlanContinuations, s.PlanFailure
 			replayStore.Observe, replayStore.AfterTerminal = s.Observe, s.AfterTerminal
 			replayAI := openReplay(scopedAIConnection(t, db))

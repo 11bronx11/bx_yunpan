@@ -5,9 +5,9 @@ deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=$(cd -- "$deploy_dir/.." && pwd)
 
 case "${1:-}" in
-  api|cache-worker|worker|aisvc|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
+  api|cache-worker|worker|aisvc|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
   *)
-    echo "Usage: ./deploy/local-run.sh {api|cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-import|async-admin|reader-init|ai-reader-init|migrate} [args...]" >&2
+    echo "Usage: ./deploy/local-run.sh {api|cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-import|async-admin|reader-init|ai-reader-init|migrate} [args...]" >&2
     exit 2
     ;;
 esac
@@ -32,6 +32,8 @@ elif [[ ${WORKER_METRICS_ADDR:-:8083} == :8083 ]]; then
     object-worker) metrics_port=18086 ;;
     media-worker) metrics_port=18087 ;;
     gc-worker) metrics_port=18088 ;;
+    core-rpc-worker) metrics_port=18101 ;;
+    ai-command) metrics_port=18102 ;;
     cache-worker) metrics_port=18100 ;;
     aisvc) metrics_port=18089 ;;
     parser-svc) metrics_port=18090 ;;

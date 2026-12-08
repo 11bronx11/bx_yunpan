@@ -60,9 +60,11 @@ func alignControl(tx *sql.Tx) error {
 		return err
 	}
 	var valid bool
+	// Older schedulers kept their result delivery cursor in result_turn.
+	// It can remain after cutover because it carries no task or handover state.
 	err = tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM control_settings WHERE key='coordination_protocol' AND value='v3')
 		AND NOT EXISTS (SELECT 1 FROM control_settings WHERE
-			key NOT IN ('coordination_protocol','legacy_import_complete','legacy_cutover_pending','layout_version','shards','v3_contract')
+			key NOT IN ('coordination_protocol','legacy_import_complete','legacy_cutover_pending','layout_version','shards','v3_contract','result_turn')
 			OR (key='legacy_cutover_pending' AND value<>'false'))`).Scan(&valid)
 	if err != nil {
 		return err

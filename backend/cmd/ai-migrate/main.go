@@ -30,7 +30,7 @@ func run() error {
 	cmd := os.Args[1]
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	runID := flags.String("run", "", "durable migration run UUID")
-	batch := flags.Int("batch", 100, "bounded rows per invocation")
+	batch := flags.Int("batch", 100, "bounded rows per transaction")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -38,7 +38,7 @@ func run() error {
 		return fmt.Errorf("batch must be 1..1000")
 	}
 	// Load defaults without granting this one-shot tool an online process role.
-	cfg, err := config.LoadForRole("api")
+	cfg, err := config.LoadForRole("")
 	if err != nil {
 		return err
 	}

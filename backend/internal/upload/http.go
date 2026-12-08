@@ -1,6 +1,7 @@
 package upload
 
 import (
+	"context"
 	"errors"
 	"github.com/11bronx11/bx_yunpan/backend/internal/mutation"
 	"net/http"
@@ -14,13 +15,19 @@ import (
 )
 
 type HTTP struct {
-	mutations    *mutation.Coordinator
-	service      *Service
-	authenticate gin.HandlerFunc
+	mutations     *mutation.Coordinator
+	service       *Service
+	authenticate  gin.HandlerFunc
+	indexNotifier func(context.Context, uuid.UUID, int64)
 }
 
 func NewHTTP(service *Service, authenticate gin.HandlerFunc) *HTTP {
 	return &HTTP{service: service, authenticate: authenticate}
+}
+
+func (h *HTTP) WithIndexNotifier(fn func(context.Context, uuid.UUID, int64)) *HTTP {
+	h.indexNotifier = fn
+	return h
 }
 
 func (h *HTTP) RegisterRoutes(v1 *gin.RouterGroup) {
@@ -82,6 +89,11 @@ func (h *HTTP) create(c *gin.Context) {
 		return
 	}
 	if result.Mode == "instant" {
+		if h.indexNotifier != nil {
+			ctx := c.Request.Context()
+			file := result.File
+			mutation.AfterCommit(ctx, func() { h.indexNotifier(ctx, file.ObjectID, file.ContentGeneration) })
+		}
 		c.JSON(http.StatusCreated, gin.H{"mode": "instant", "file": drive.FileResponse(*result.File)})
 		return
 	}

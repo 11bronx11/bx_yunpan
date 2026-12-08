@@ -61,7 +61,15 @@ func (s *Store) Ensure(ctx context.Context, spec Spec, source string) (Task, err
 	return t, err
 }
 
+func taskID(semanticKey string) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("bx/async/v1/"+semanticKey))
+}
+
 func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
+	return s.ensureTask(tx, spec, source, nil, false)
+}
+
+func (s *Store) ensureTask(tx *gorm.DB, spec Spec, source string, chain *uuid.UUID, waiting bool) (Task, error) {
 	d, err := s.Registry.Validate(spec)
 	if err != nil {
 		return Task{}, err
@@ -82,7 +90,7 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 	if len(trace) == 0 {
 		trace = json.RawMessage(`{}`)
 	}
-	t := Task{ProtocolVersion: s.ProtocolVersion, Phase: "compute", MaxCommitAttempts: s.MaxAttempts, EffectTarget: d.Target(), ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte("bx/async/v1/"+spec.SemanticKey)), SemanticKey: spec.SemanticKey, Kind: spec.Kind, ContractVersion: 1, InputDigest: digest, Input: input, Queue: d.Queue, OwnerKey: spec.OwnerKey, ResourceKey: spec.ResourceKey, ShardKey: spec.ShardKey, LayoutVersion: 0, Shard: 0, Priority: d.Priority, State: Pending, Version: 1, NotBefore: due, Deadline: maxTime(due, now).Add(d.Lifetime), Attempts: spec.Attempts, Dispatches: spec.Dispatches, Recoveries: spec.Recoveries, MaxAttempts: s.MaxAttempts, MaxDispatches: s.MaxDispatches, MaxRecoveries: s.MaxRecoveries, MaxResultSends: s.MaxResultSends, TimeoutMS: d.Timeout.Milliseconds(), ParentID: spec.ParentID, Trace: []byte(trace), CreatedAt: now, UpdatedAt: now}
+	t := Task{ProtocolVersion: s.ProtocolVersion, Phase: "compute", MaxCommitAttempts: s.MaxAttempts, EffectTarget: d.Target(), ID: taskID(spec.SemanticKey), ChainID: chain, SemanticKey: spec.SemanticKey, Kind: spec.Kind, ContractVersion: 1, InputDigest: digest, Input: input, Queue: d.Queue, OwnerKey: spec.OwnerKey, ResourceKey: spec.ResourceKey, ShardKey: spec.ShardKey, LayoutVersion: 0, Shard: 0, Priority: d.Priority, State: Pending, Version: 1, NotBefore: due, Deadline: maxTime(due, now).Add(d.Lifetime), Attempts: spec.Attempts, Dispatches: spec.Dispatches, Recoveries: spec.Recoveries, MaxAttempts: s.MaxAttempts, MaxDispatches: s.MaxDispatches, MaxRecoveries: s.MaxRecoveries, MaxResultSends: s.MaxResultSends, TimeoutMS: d.Timeout.Milliseconds(), ParentID: spec.ParentID, Trace: []byte(trace), CreatedAt: now, UpdatedAt: now}
 	if Command(t.Kind) {
 		t.Phase = "command"
 	}
@@ -90,6 +98,9 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 		t.Phase = "execute"
 		t.DispatchState = "pending"
 		t.DispatchNotBefore = due
+	}
+	if waiting {
+		t.State, t.DispatchState = Waiting, Stopped
 	}
 	if !spec.Deadline.IsZero() && spec.Deadline.Before(t.Deadline) {
 		t.Deadline = spec.Deadline
@@ -112,14 +123,21 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 		}
 	}
 	create := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "semantic_key"}}, DoNothing: true})
+	var omit []string
 	if t.ProtocolVersion == 3 {
-		create = create.Omit("ProtocolVersion", "LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends")
+		omit = []string{"ProtocolVersion", "LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends"}
 	}
-	res := create.Create(&t)
+	if chain == nil {
+		omit = append(omit, "ChainID")
+	}
+	res := create.Omit(omit...).Create(&t)
 	if res.Error != nil {
 		return t, res.Error
 	}
 	if res.RowsAffected == 0 {
+		if chain != nil {
+			return t, ErrConflict
+		}
 		if err := tx.Where("semantic_key = ?", spec.SemanticKey).First(&t).Error; err != nil {
 			return t, err
 		}
@@ -127,7 +145,7 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 			return t, s.quarantine(tx, "input:"+spec.SemanticKey, &t.ID, "same semantic identity with different input", spec.Input)
 		}
 	}
-	if res.RowsAffected == 1 {
+	if res.RowsAffected == 1 && !waiting {
 		if err := s.delivery(tx, &t, due); err != nil {
 			return t, err
 		}
@@ -137,7 +155,7 @@ func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
 			return t, err
 		}
 	}
-	if s.Observe != nil {
+	if chain == nil && s.Observe != nil {
 		if err := s.Observe(tx, t); err != nil {
 			return t, err
 		}
@@ -283,7 +301,8 @@ func (s *Store) RedoPlanned(ctx context.Context, id uuid.UUID, reason string, pl
 		if q.RowsAffected > 0 {
 			return nil
 		}
-		if old.State != Stopped && old.State != Failed && old.State != Rejected && old.State != Quarantined && old.State != NeedsAttention {
+		if old.State != Stopped && !(s.Registry[old.Kind].Isolate && old.State == Done && old.Outcome == Skipped) &&
+			old.State != Failed && old.State != Rejected && old.State != Quarantined && old.State != NeedsAttention {
 			return ErrInvalid
 		}
 		if len(reason) < 8 || len(reason) > 1024 || plan == nil {
@@ -299,6 +318,9 @@ func (s *Store) RedoPlanned(ctx context.Context, id uuid.UUID, reason string, pl
 		if err != nil {
 			return err
 		}
+		if old.ChainID != nil || s.Registry[old.Kind].Isolate {
+			return nil
+		}
 		return tx.Model(&Task{}).Where("id=?", id).Updates(map[string]any{"state": Stopped, "outcome": Quarantined, "last_error": "explicit redo: " + next.ID.String() + "; " + reason}).Error
 	})
 	return next, err
@@ -307,4 +329,9 @@ func (s *Store) RedoPlanned(ctx context.Context, id uuid.UUID, reason string, pl
 // EnsureTx is reserved for trusted domain planners composing atomic transitions.
 func (s *Store) EnsureTx(tx *gorm.DB, spec Spec, source string) (Task, error) {
 	return s.ensure(tx, spec, source)
+}
+
+// QuarantineTx allows a domain adapter to retain an invariant violation with its task.
+func (s *Store) QuarantineTx(tx *gorm.DB, identity string, id *uuid.UUID, reason string, details []byte) error {
+	return s.quarantine(tx, identity, id, reason, details)
 }

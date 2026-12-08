@@ -230,7 +230,9 @@ func TestSchedulerRejectsLostLeader(t *testing.T) {
 func TestSchedulerRecoveryMigrationRoundTripKeepsTasks(t *testing.T) {
 	s, _ := testStore(t)
 	s.ProtocolVersion = 3
-	if err := s.DB.Exec("SET bx.coordination_protocol='v3'").Error; err != nil {
+	if err := s.DB.Exec(`SET bx.coordination_protocol='v3';
+ ALTER TABLE tasks ALTER COLUMN protocol_version SET DEFAULT 3;
+ UPDATE control_settings SET value='v3' WHERE key='coordination_protocol'`).Error; err != nil {
 		t.Fatal(err)
 	}
 	task, err := s.Ensure(context.Background(), spec("migration-round-trip"), "test")

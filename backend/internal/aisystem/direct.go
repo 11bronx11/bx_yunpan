@@ -2,12 +2,10 @@ package aisystem
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
-	"github.com/11bronx11/bx_yunpan/backend/internal/platform/dblock"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -87,7 +85,10 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 			return c, asynccontrol.ErrInvalid
 		}
 		var pending int64
-		err = p.Control.DB.WithContext(ctx).Model(&asynccontrol.Task{}).Where("resource_key=? AND id<>? AND kind<>'ai.artifact.gc' AND state<>'done'", t.ResourceKey, t.ID).Count(&pending).Error
+		err = p.Control.DB.WithContext(ctx).Model(&asynccontrol.Task{}).
+			Where("resource_key=? AND id<>? AND kind<>'ai.artifact.gc' AND state<>'done'", t.ResourceKey, t.ID).
+			Where("kind NOT IN ('ai.project.text','ai.project.vector') OR COALESCE(input->>'operation','') NOT IN ('retire','delete')").
+			Count(&pending).Error
 		if err != nil {
 			return c, err
 		}
@@ -101,7 +102,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 		}
 		i := in.Intent
 		// This lock also serializes object creation, duplicate intent and tombstones.
-		if e := dblock.Transaction(tx, fmt.Sprintf("ai-object:%s:%d", i.ObjectID, i.ContentGeneration)); e != nil {
+		if e := objectLock(tx, i.ObjectID, i.ContentGeneration); e != nil {
 			return e
 		}
 		if t.Kind == "ai.intent.apply" || t.Kind == "ai.object.tombstone" {
@@ -126,7 +127,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 			c, e = receiptCompletion(t, prior[0])
 			return e
 		}
-		if o.ContentHash != i.ContentHash || o.Size != i.Size {
+		if (o.ContentHash != i.ContentHash || o.Size != i.Size) && o.TombstonedAt == nil {
 			return asynccontrol.ErrConflict
 		}
 		var now time.Time
@@ -136,9 +137,12 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 		if !now.Before(t.Deadline) {
 			return asynccontrol.ErrLost
 		}
-		refs := aiprotocol.Published{OutputID: v.OutputID, ObjectID: i.ObjectID, ContentGeneration: i.ContentGeneration, RowCount: v.RowCount, Coverage: v.Coverage}
+		if err := resolveBuildInputs(tx, &in); err != nil {
+			return err
+		}
+		refs := aiprotocol.Published{SourceID: in.SourceID, ContentVersionID: in.ContentVersionID, EmbeddingSetID: in.EmbeddingSetID, OutputID: v.OutputID, ObjectID: i.ObjectID, ContentGeneration: i.ContentGeneration, RowCount: v.RowCount, Coverage: v.Coverage}
 		outcome := asynccontrol.Succeeded
-		if o.TombstonedAt != nil && t.Kind != "ai.object.tombstone" && t.Kind != "ai.artifact.gc" && in.Operation != "delete" {
+		if o.TombstonedAt != nil && t.Kind != "ai.object.tombstone" && t.Kind != "ai.artifact.gc" && in.Operation != "delete" && in.Operation != "retire" {
 			outcome = asynccontrol.Superseded
 		} else if v.FailureCode != "" {
 			if !contentTask(t.Kind) {
@@ -201,12 +205,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 					return e
 				}
 			case "ai.object.tombstone":
-				for _, table := range []string{"ai_sources", "ai_content_versions", "ai_embedding_sets", "ai_summaries"} {
-					if e := tx.Table(table).Where("object_id=? AND content_generation=?", i.ObjectID, i.ContentGeneration).Update("retired_at", gorm.Expr("COALESCE(retired_at,clock_timestamp())")).Error; e != nil {
-						return e
-					}
-				}
-				if e := tx.Model(&Object{}).Where("object_id=? AND content_generation=?", i.ObjectID, i.ContentGeneration).Updates(map[string]any{"tombstoned_at": gorm.Expr("COALESCE(tombstoned_at,clock_timestamp())"), "lifecycle_revision": gorm.Expr("GREATEST(lifecycle_revision,?)", i.LifecycleRevision), "active_source_id": nil, "active_content_version_id": nil, "active_embedding_set_id": nil, "active_summary_id": nil}).Error; e != nil {
+				if e := retireObject(tx, i); e != nil {
 					return e
 				}
 			case "ai.capability.finish":
@@ -241,8 +240,25 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 						return e
 					}
 				}
-				if _, e := p.cleanArtifacts(tx, i, nil, versionsSafe); e != nil {
+				collected, e := p.cleanArtifacts(tx, i, nil, versionsSafe)
+				if e != nil {
 					return e
+				}
+				if (t.ChainID != nil || t.ParentID != nil && in.Operation != "") && (!collected || o.TombstonedAt == nil) {
+					due := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+					operation := "retire"
+					if o.TombstonedAt != nil {
+						operation = "delete"
+					}
+					backends, e := retirementBackends(tx, i)
+					if e != nil {
+						return e
+					}
+					lifetime := t.Deadline.Sub(t.NotBefore)
+					origin := artifactSweepOrigin(i, o.TombstonedAt != nil)
+					if e := addArtifactSweep(tx, origin, i, due, lifetime, backends, operation); e != nil {
+						return e
+					}
 				}
 			default:
 				return asynccontrol.ErrInvalid
@@ -252,6 +268,11 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 		r := Receipt{ObjectID: &i.ObjectID, ContentGeneration: i.ContentGeneration, ContractVersion: t.ContractVersion, ResultID: t.ReceiptID(), TaskID: t.ID, Generation: t.Generation, InputDigest: t.InputDigest, ResultDigest: aiprotocol.Hash(raw), EffectKind: t.Kind, Outcome: outcome, PublishedRefs: raw, Revision: 1, CommittedAt: now}
 		if e := tx.Create(&r).Error; e != nil {
 			return e
+		}
+		if t.ChainID != nil && i.JobID != uuid.Nil {
+			if err := tx.Exec("UPDATE ai_job_stages SET outcome=?,output_id=? WHERE job_id=? AND task_id=?", outcome, refs.OutputID, i.JobID, t.ID).Error; err != nil {
+				return err
+			}
 		}
 		c, err = receiptCompletion(t, r)
 		return err

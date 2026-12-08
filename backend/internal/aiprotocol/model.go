@@ -104,24 +104,32 @@ func (t Tombstone) Validate() error {
 	return nil
 }
 
+type BuildDependencies struct {
+	Source *uuid.UUID `json:"source,omitempty"`
+	Text   *uuid.UUID `json:"text,omitempty"`
+	Vector *uuid.UUID `json:"vector,omitempty"`
+}
+
 type Input struct {
-	ProjectionBackends []string  `json:"projection_backends,omitempty"`
-	MaintenanceAt      int64     `json:"maintenance_at,omitempty"`
-	Intent             Intent    `json:"intent"`
-	Profile            Profile   `json:"profile"`
-	ProcessingGrant    string    `json:"processing_grant,omitempty"`
-	SourceID           uuid.UUID `json:"source_id,omitempty"`
-	ContentVersionID   uuid.UUID `json:"content_version_id,omitempty"`
-	EmbeddingSetID     uuid.UUID `json:"embedding_set_id,omitempty"`
-	FailureCapability  string    `json:"failure_capability,omitempty"`
-	FailureSeq         int64     `json:"failure_seq,omitempty"`
-	ErrorCode          string    `json:"error_code,omitempty"`
-	TargetID           uuid.UUID `json:"target_id,omitempty"`
-	TextTargetEpoch    int64     `json:"text_target_epoch,omitempty"`
-	VectorTargetEpoch  int64     `json:"vector_target_epoch,omitempty"`
-	TargetNamespace    string    `json:"target_namespace,omitempty"`
-	TargetEpoch        int64     `json:"target_epoch,omitempty"`
-	Operation          string    `json:"operation,omitempty"`
+	ProjectionBackends []string           `json:"projection_backends,omitempty"`
+	Dependencies       *BuildDependencies `json:"dependencies,omitempty"`
+	ObjectGrant        bool               `json:"object_grant,omitempty"`
+	MaintenanceAt      int64              `json:"maintenance_at,omitempty"`
+	Intent             Intent             `json:"intent"`
+	Profile            Profile            `json:"profile"`
+	ProcessingGrant    string             `json:"processing_grant,omitempty"`
+	SourceID           uuid.UUID          `json:"source_id,omitempty"`
+	ContentVersionID   uuid.UUID          `json:"content_version_id,omitempty"`
+	EmbeddingSetID     uuid.UUID          `json:"embedding_set_id,omitempty"`
+	FailureCapability  string             `json:"failure_capability,omitempty"`
+	FailureSeq         int64              `json:"failure_seq,omitempty"`
+	ErrorCode          string             `json:"error_code,omitempty"`
+	TargetID           uuid.UUID          `json:"target_id,omitempty"`
+	TextTargetEpoch    int64              `json:"text_target_epoch,omitempty"`
+	VectorTargetEpoch  int64              `json:"vector_target_epoch,omitempty"`
+	TargetNamespace    string             `json:"target_namespace,omitempty"`
+	TargetEpoch        int64              `json:"target_epoch,omitempty"`
+	Operation          string             `json:"operation,omitempty"`
 }
 type Output struct {
 	Version           int       `json:"version"`
@@ -253,4 +261,28 @@ type ProcessingGrant struct {
 
 func (g ProcessingGrant) Valid(in Input) bool {
 	return g.IntentID == in.Intent.RequestID && g.InputIdentity == HashJSON(in.Intent) && g.ObjectID == in.Intent.ObjectID && g.ContentGeneration == in.Intent.ContentGeneration && g.ContentHash == in.Intent.ContentHash && g.Deadline > time.Now().Unix() && g.Action == "object.read"
+}
+
+// ObjectProcessingGrant is issued by Core before AI chooses a build plan.
+type ObjectProcessingGrant struct {
+	RequestID         uuid.UUID `json:"request_id"`
+	ObjectID          uuid.UUID `json:"object_id"`
+	ContentGeneration int64     `json:"content_generation"`
+	ContentHash       string    `json:"content_hash"`
+	Size              int64     `json:"size"`
+	MediaType         string    `json:"media_type"`
+	LifecycleRevision int64     `json:"lifecycle_revision"`
+	OwnerID           uuid.UUID `json:"owner_id"`
+	FileID            uuid.UUID `json:"file_id"`
+	Deadline          int64     `json:"deadline"`
+	Action            string    `json:"action"`
+}
+
+func ReprocessID(owner uuid.UUID, key string) uuid.UUID {
+	return uuid.NewSHA1(owner, []byte("ai.v2.command:"+key))
+}
+
+type Retirement struct {
+	EventID uuid.UUID `json:"event_id"`
+	Tombstone
 }

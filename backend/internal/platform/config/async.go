@@ -37,6 +37,11 @@ func loadAsync() Async {
 
 func (c Config) validateAsync() error {
 	a := c.Async
+	if c.Role == "core-rpc-worker" || c.AI.Enabled && (c.Role == "upload-worker" || c.Role == "object-worker") {
+		if c.AISplit.CommandToken == "" || c.AISplit.CommandTarget == "" {
+			return errors.New("AI command service identity and target required")
+		}
+	}
 	if c.AI.Enabled && (c.Role == "async-control" || c.Role == "cache-worker") && (c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
 		return errors.New("AI cache source and receipt DSNs required for enabled cache projection")
 	}
@@ -67,7 +72,7 @@ func (c Config) validateAsync() error {
 		return err
 	}
 
-	if (c.Role == "upload-worker" || c.Role == "object-worker" || c.Role == "media-worker" || c.Role == "gc-worker") && c.Postgres.PrimaryDSN == "" {
+	if (c.Role == "upload-worker" || c.Role == "object-worker" || c.Role == "media-worker" || c.Role == "gc-worker" || c.Role == "core-rpc-worker") && c.Postgres.PrimaryDSN == "" {
 		return errors.New("domain worker requires business write DSN")
 	}
 	return nil

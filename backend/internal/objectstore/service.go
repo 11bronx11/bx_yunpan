@@ -70,7 +70,7 @@ func (s *Service) GarbageCollect(ctx context.Context, storage GCStorage, objectI
 				return err
 			}
 		}
-		if err := outbox.TombstoneAI(tx.Statement.Context, tx, object.ID, object.ContentGeneration, object.Version); err != nil {
+		if err := outbox.TombstoneAI(tx, object.ID, object.ContentGeneration, object.Version); err != nil {
 			return err
 		}
 		var err error

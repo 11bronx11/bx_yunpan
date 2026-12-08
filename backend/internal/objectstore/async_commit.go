@@ -55,7 +55,7 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 		if err := tx.Model(&o).Updates(map[string]any{"status": "deleting", "version": gorm.Expr("version+1"), "updated_at": now}).Error; err != nil {
 			return d, err
 		}
-		if err := outbox.TombstoneAI(tx.Statement.Context, tx, o.ID, o.ContentGeneration, o.Version+1); err != nil {
+		if err := outbox.TombstoneAI(tx, o.ID, o.ContentGeneration, o.Version+1); err != nil {
 			return d, err
 		}
 		_, err := storageops.Enqueue(tx, storageops.Input{OperationType: storageops.ObjectDelete, IdempotencyKey: fmt.Sprintf("object.delete:%s:%d:%d", o.ID, o.ContentGeneration, o.GCGeneration), ObjectID: &o.ID, SourceBucket: o.Bucket, SourceKey: o.ObjectKey})

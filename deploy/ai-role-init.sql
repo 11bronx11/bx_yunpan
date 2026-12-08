@@ -37,3 +37,6 @@ REVOKE UPDATE,DELETE ON cache_projection_receipts FROM yunpan_ai_cache_receipt;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO yunpan_ai_commit;
 
 GRANT SELECT,DELETE ON ai_cache_projection_outbox TO yunpan_ai_cache_receipt;
+
+GRANT SELECT ON ai_published_jobs TO yunpan_ai_query;
+GRANT SELECT ON ai_task_outbox TO yunpan_ai_cache_source;

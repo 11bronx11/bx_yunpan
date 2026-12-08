@@ -48,8 +48,21 @@ func (p *Projector) ProjectDirect(ctx context.Context, t asynccontrol.Task, in a
 		}
 		// A deadline plus the unchanged eight-day retirement grace also covers
 		// processing grants and bounded HTTP calls which return after cancellation.
-		err = p.DB.WithContext(ctx).Exec(`INSERT INTO ai_orphan_projections(backend,target_id,target_version,object_id,content_generation,artifact_version_id,task_id,input_digest,writer_deadline)
+		err = p.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := objectLock(tx, in.Intent.ObjectID, in.Intent.ContentGeneration); err != nil {
+				return err
+			}
+			var tombstoned bool
+			if err := tx.Raw("SELECT tombstoned_at IS NOT NULL FROM ai_objects WHERE object_id=? AND content_generation=?",
+				in.Intent.ObjectID, in.Intent.ContentGeneration).Scan(&tombstoned).Error; err != nil {
+				return err
+			}
+			if tombstoned {
+				return asynccontrol.ErrInvalid
+			}
+			return tx.Exec(`INSERT INTO ai_orphan_projections(backend,target_id,target_version,object_id,content_generation,artifact_version_id,task_id,input_digest,writer_deadline)
  VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(backend,target_id,artifact_version_id) DO UPDATE SET writer_deadline=GREATEST(ai_orphan_projections.writer_deadline,EXCLUDED.writer_deadline)`, backend, id, name, in.Intent.ObjectID, in.Intent.ContentGeneration, version, t.ID, t.InputDigest, t.Deadline.Add(time.Hour)).Error
+		})
 		if err != nil {
 			return nil, 0, err
 		}

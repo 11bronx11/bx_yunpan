@@ -82,13 +82,40 @@ func runAICacheRelay(ctx context.Context, cfg config.Config, s *asynccontrol.Sto
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	return runAIRelay(ctx, cfg, &asynccontrol.Relay{Control: s, Source: "ai-cache-primary", SourceTable: "ai_cache_projection_outbox", Plan: cachejobs.PlanAI}, logger)
+}
+
+func runAITaskRelay(ctx context.Context, cfg config.Config, s *asynccontrol.Store, logger *slog.Logger) error {
+	if !cfg.AI.Enabled {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return runAIRelay(ctx, cfg, &asynccontrol.Relay{Control: s, Source: "ai-task-primary", SourceTable: "ai_task_outbox", PlanDomain: asynccontrol.EffectAI}, logger)
+}
+
+func runAIRelay(ctx context.Context, cfg config.Config, relay *asynccontrol.Relay, logger *slog.Logger) error {
 	sourceCfg := cfg
 	sourceCfg.Postgres.MaxOpenConns = min(2, cfg.Postgres.MaxOpenConns)
-	db, pool, err := dependencies.OpenRoleDB(ctx, sourceCfg, cfg.ReadCache.AISourceDSN, true)
-	if err != nil {
-		return err
+	relay.ModuleName = "relay:" + relay.Source
+	relay.Rows, relay.Bytes = cfg.Async.RelayRows, cfg.Async.RelayBytes
+	delay := cfg.Async.PollMin
+	for ctx.Err() == nil {
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		db, pool, err := dependencies.OpenRoleDB(bounded, sourceCfg, cfg.ReadCache.AISourceDSN, true)
+		cancel()
+		if err == nil {
+			relay.Business = db
+			err = relay.Run(ctx, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
+			_ = pool.Close()
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		logger.Warn("AI relay source unavailable", "source", relay.Source, "error", err)
+		if !asynccontrol.Pause(ctx, delay) {
+			break
+		}
+		delay = min(delay*2, cfg.Async.PollMax)
 	}
-	defer pool.Close()
-	relay := &asynccontrol.Relay{Control: s, Business: db, Source: "ai-cache-primary", SourceTable: "ai_cache_projection_outbox", ModuleName: "relay:ai-cache-primary", Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: cachejobs.PlanAI}
-	return relay.Run(ctx, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
+	return ctx.Err()
 }

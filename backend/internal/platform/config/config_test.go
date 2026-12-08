@@ -5,16 +5,23 @@ import (
 	"time"
 )
 
+func loadAPIConfig(t *testing.T) (Config, error) {
+	t.Helper()
+	t.Setenv("AI_COMMAND_SERVICE_TOKEN", "test-ai-command")
+	return Load()
+}
+
 func TestLoadRejectsInvalidWorkerConcurrency(t *testing.T) {
 	t.Setenv("WORKER_CONCURRENCY", "0")
 
-	_, err := Load()
+	_, err := loadAPIConfig(t)
 	if err == nil {
 		t.Fatal("expected invalid worker concurrency to fail")
 	}
 }
 
 func TestLoadChatModelOutputCeiling(t *testing.T) {
+	t.Setenv("AI_COMMAND_SERVICE_TOKEN", "test-ai-command")
 	t.Setenv("AI_ENABLED", "true")
 	t.Setenv("AI_PROVIDER", "fake")
 	for _, tc := range []struct {
@@ -64,7 +71,7 @@ func TestLoadUsesDevelopmentDefaults(t *testing.T) {
 	t.Setenv("OUTBOX_POLL_MAX_INTERVAL", "30s")
 	t.Setenv("OUTBOX_SCAN_TIMEOUT", "10s")
 	t.Setenv("OUTBOX_NOTIFY_ENABLED", "true")
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load defaults: %v", err)
 	}
@@ -115,7 +122,7 @@ func TestLoadUsesRemoteParserSettings(t *testing.T) {
 	t.Setenv("PARSER_MAX_CONCURRENT", "6")
 	t.Setenv("ETCD_ENABLED", "true")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load remote parser config: %v", err)
 	}
@@ -131,6 +138,7 @@ func TestLoadSupportsDisabledAI(t *testing.T) {
 	t.Setenv("AISVC_CALL_TIMEOUT", "1ms")
 	t.Setenv("ETCD_ENABLED", "true")
 	t.Setenv("ETCD_LEASE_TTL", "1s")
+	t.Setenv("AI_COMMAND_SERVICE_TOKEN", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -156,7 +164,7 @@ func TestLoadUsesOperationalOverrides(t *testing.T) {
 	t.Setenv("OBJECT_GC_DELAY", "6h")
 	t.Setenv("AI_REQUEST_TIMEOUT", "2m")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -180,21 +188,21 @@ func TestLoadUsesOperationalOverrides(t *testing.T) {
 func TestLoadRejectsOutboxMaxPollBelowMinimum(t *testing.T) {
 	t.Setenv("OUTBOX_POLL_INTERVAL", "2s")
 	t.Setenv("OUTBOX_POLL_MAX_INTERVAL", "1s")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected outbox max poll interval below minimum to fail")
 	}
 }
 
 func TestLoadRejectsOutboxBatchAboveBound(t *testing.T) {
 	t.Setenv("OUTBOX_BATCH_SIZE", "101")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected outbox batch above the configured bound to fail")
 	}
 }
 
 func TestLoadRejectsNonPositiveOutboxScanTimeout(t *testing.T) {
 	t.Setenv("OUTBOX_SCAN_TIMEOUT", "0s")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected non-positive outbox scan timeout to fail")
 	}
 }
@@ -204,7 +212,7 @@ func TestLoadRequiresLeaderTTLAbovePollingWindow(t *testing.T) {
 	t.Setenv("OUTBOX_POLL_MAX_INTERVAL", "30s")
 	t.Setenv("OUTBOX_LEADER_LOCK_ENABLED", "true")
 	t.Setenv("OUTBOX_LEADER_LOCK_TTL", "4s")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected leader TTL at or below twice the minimum poll interval to fail")
 	}
 }
@@ -217,7 +225,7 @@ func TestLoadSupportsPollingOnlySingleDispatcherMode(t *testing.T) {
 	t.Setenv("OUTBOX_LEADER_LOCK_ENABLED", "false")
 	t.Setenv("OUTBOX_LEADER_LOCK_TTL", "1s")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load polling-only configuration: %v", err)
 	}
@@ -230,7 +238,7 @@ func TestLoadPrefersPostgresPrimaryDSN(t *testing.T) {
 	t.Setenv("POSTGRES_DSN", "postgres://legacy@legacy-db/yunpan")
 	t.Setenv("POSTGRES_PRIMARY_DSN", "postgres://writer@haproxy/yunpan")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -243,7 +251,7 @@ func TestLoadFallsBackToLegacyPostgresDSN(t *testing.T) {
 	t.Setenv("POSTGRES_DSN", "postgres://legacy@legacy-db/yunpan")
 	t.Setenv("POSTGRES_PRIMARY_DSN", "")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -256,7 +264,7 @@ func TestLoadRejectsInvalidPostgresPool(t *testing.T) {
 	t.Setenv("POSTGRES_MAX_OPEN_CONNS", "4")
 	t.Setenv("POSTGRES_MAX_IDLE_CONNS", "8")
 
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected invalid Postgres pool to fail")
 	}
 }
@@ -266,7 +274,7 @@ func TestLoadUsesConfiguredAIRateLimits(t *testing.T) {
 	t.Setenv("AI_RATE_LIMIT_ASK_PER_MINUTE", "20")
 	t.Setenv("AI_RATE_LIMIT_REPROCESS_PER_MINUTE", "6")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -279,7 +287,7 @@ func TestLoadRejectsNonPositiveEnabledAIRateLimit(t *testing.T) {
 	t.Setenv("AI_RATE_LIMIT_ENABLED", "true")
 	t.Setenv("AI_RATE_LIMIT_ASK_PER_MINUTE", "0")
 
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected non-positive enabled AI rate limit to fail")
 	}
 }
@@ -287,7 +295,7 @@ func TestLoadRejectsNonPositiveEnabledAIRateLimit(t *testing.T) {
 func TestLoadCanDisableAIRateLimit(t *testing.T) {
 	t.Setenv("AI_RATE_LIMIT_ENABLED", "false")
 
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -300,7 +308,7 @@ func TestLoadRejectsInvalidRerankTopK(t *testing.T) {
 	t.Setenv("AI_RERANK_ENABLED", "true")
 	t.Setenv("AI_RERANK_CANDIDATES", "4")
 	t.Setenv("AI_RERANK_TOP_K", "5")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected reranker top-k larger than candidates to fail")
 	}
 }
@@ -310,7 +318,7 @@ func TestLoadRejectsDashScopeRerankWithoutBaseURL(t *testing.T) {
 	t.Setenv("DASHSCOPE_API_KEY", "test-key")
 	t.Setenv("AI_RERANK_ENABLED", "true")
 	t.Setenv("AI_RERANK_BASE_URL", "")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected DashScope reranker base URL to be required")
 	}
 }
@@ -322,7 +330,7 @@ func TestLoadSupportsRedisRoleIsolationWithLegacyFallback(t *testing.T) {
 	// A partially migrated environment may override only one role. Every
 	// unspecified role must still inherit the legacy connection settings.
 	t.Setenv("REDIS_COORDINATION_DB", "4")
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load role-isolated config: %v", err)
 	}
@@ -336,7 +344,7 @@ func TestLoadSupportsRedisRoleIsolationWithLegacyFallback(t *testing.T) {
 
 func TestLoadSupportsCacheRollbackSwitch(t *testing.T) {
 	t.Setenv("CACHE_ENABLED", "false")
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
@@ -347,14 +355,14 @@ func TestLoadSupportsCacheRollbackSwitch(t *testing.T) {
 
 func TestLoadRejectsInvalidCacheBounds(t *testing.T) {
 	t.Setenv("CACHE_TTL", "0s")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected zero cache TTL to fail")
 	}
 }
 
 func TestLoadRejectsUnknownAIServiceRole(t *testing.T) {
 	t.Setenv("AI_SERVICE_ROLE", "sidecar")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected unknown AI service role to fail validation")
 	}
 }
@@ -364,7 +372,7 @@ func TestLoadRejectsExternalReadWithoutEndpoints(t *testing.T) {
 	t.Setenv("SEARCH_WRITE_BACKENDS", "es_qdrant")
 	t.Setenv("SEARCH_ES_ENDPOINT", "")
 	t.Setenv("SEARCH_QDRANT_ENDPOINT", "")
-	if _, err := Load(); err == nil {
+	if _, err := loadAPIConfig(t); err == nil {
 		t.Fatal("expected external read endpoints to be required")
 	}
 }
@@ -375,7 +383,7 @@ func TestLoadAcceptsExternalSearchSettings(t *testing.T) {
 	t.Setenv("SEARCH_WRITE_BACKENDS", "postgres,es_qdrant")
 	t.Setenv("SEARCH_ES_ENDPOINT", "http://elasticsearch:9200")
 	t.Setenv("SEARCH_QDRANT_ENDPOINT", "http://qdrant:6333")
-	cfg, err := Load()
+	cfg, err := loadAPIConfig(t)
 	if err != nil {
 		t.Fatal(err)
 	}

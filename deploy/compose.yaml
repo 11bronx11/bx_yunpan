@@ -16,6 +16,10 @@ x-app-environment: &app-environment
   CORE_INTERNAL_GRPC_ADDR: "${CORE_INTERNAL_GRPC_ADDR:-:51053}"
   CORE_INTERNAL_ADVERTISE_ADDR: "${CORE_INTERNAL_ADVERTISE_ADDR:-core-internal:51053}"
   CORE_INTERNAL_TARGET: "${CORE_INTERNAL_TARGET:-core-internal:51053}"
+  AI_COMMAND_GRPC_ADDR: "${AI_COMMAND_GRPC_ADDR:-:51055}"
+  AI_COMMAND_ADVERTISE_ADDR: "${AI_COMMAND_ADVERTISE_ADDR:-ai-command:51055}"
+  AI_COMMAND_TARGET: "${AI_COMMAND_TARGET:-ai-command:51055}"
+  AI_COMMAND_SERVICE_TOKEN: ""
   AI_QUERY_GRPC_ADDR: "${AI_QUERY_GRPC_ADDR:-:51054}"
   AI_QUERY_ADVERTISE_ADDR: "${AI_QUERY_ADVERTISE_ADDR:-ai-query:51054}"
   AI_QUERY_TARGET: "${AI_QUERY_TARGET:-ai-query:51054}"
@@ -409,6 +413,41 @@ services:
     init: true
     stop_grace_period: 30s
 
+  ai-command:
+    profiles: ["ai-split"]
+    image: bx-yunpan-ai-command:${APP_IMAGE_TAG:-local}
+    build:
+      context: ../backend
+      args: {TARGET: ai-command, GO_VERSION: "${GO_VERSION:-1.25.13}"}
+    environment:
+      <<: *app-environment
+      AI_COMMAND_SERVICE_TOKEN: "${AI_COMMAND_SERVICE_TOKEN:-}"
+      APP_ROLE: ai-command
+      DASHSCOPE_API_KEY: ""
+      POSTGRES_PRIMARY_DSN: ""
+      POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      AI_QUERY_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_MIGRATION_DSN: ""
+      AI_INTENT_MIGRATION_DSN: ""
+      AI_CONTROL_MIGRATION_DSN: ""
+      AI_SCOPE_SIGNING_SEED: ""
+      AI_PROCESSING_SIGNING_SEED: ""
+      ASYNC_CONTROL_DSN: ""
+      RABBITMQ_URL: ""
+    depends_on:
+      ai-role-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8083/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+
   ai-content-worker:
     profiles: ["ai-split"]
     image: bx-yunpan-ai-content-worker:${APP_IMAGE_TAG:-local}
@@ -699,6 +738,40 @@ services:
       retries: 6
       start_period: 15s
 
+  core-rpc-worker:
+    profiles: ["ai-split"]
+    image: bx-yunpan-core-rpc-worker:${APP_IMAGE_TAG:-local}
+    build:
+      context: ../backend
+      args: {TARGET: core-rpc-worker, GO_VERSION: "${GO_VERSION:-1.25.13}"}
+    environment:
+      <<: *app-environment
+      AI_COMMAND_SERVICE_TOKEN: "${AI_COMMAND_SERVICE_TOKEN:-}"
+      APP_ROLE: core-rpc-worker
+      DASHSCOPE_API_KEY: ""
+      AI_INTENT_MIGRATION_DSN: ""
+      AI_CONTROL_MIGRATION_DSN: ""
+      AI_SCOPE_SIGNING_SEED: ""
+      AI_PROCESSING_SIGNING_SEED: ""
+      AI_MIGRATION_DSN: ""
+      AI_COMMIT_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_QUERY_DSN: ""
+    depends_on:
+      async-reader-init: {condition: service_completed_successfully}
+      migrate-control: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+
+
   rabbitmq:
     image: ${RABBITMQ_IMAGE:-rabbitmq:4.1-management-alpine}
     hostname: rabbitmq
@@ -922,6 +995,7 @@ services:
         TARGET: api
     environment:
       <<: *app-environment
+      AI_COMMAND_SERVICE_TOKEN: "${AI_COMMAND_SERVICE_TOKEN:-}"
       DASHSCOPE_API_KEY: ""
       POSTGRES_READONLY_DSN: ""
       RABBITMQ_URL: ""
@@ -931,7 +1005,6 @@ services:
       AI_CACHE_RECEIPT_DSN: ""
       AI_INTENT_MIGRATION_DSN: ""
       AI_CONTROL_MIGRATION_DSN: ""
-      AI_PROCESSING_SIGNING_SEED: ""
       AI_MIGRATION_DSN: ""
       AI_COMMIT_DSN: ""
       AI_COMPUTE_DSN: ""
@@ -1025,10 +1098,10 @@ services:
         TARGET: object-worker
     environment:
       <<: *app-environment
+      AI_COMMAND_SERVICE_TOKEN: "${AI_COMMAND_SERVICE_TOKEN:-}"
       DASHSCOPE_API_KEY: ""
       AI_INTENT_MIGRATION_DSN: ""
       AI_CONTROL_MIGRATION_DSN: ""
-      AI_PROCESSING_SIGNING_SEED: ""
       AI_SCOPE_SIGNING_SEED: ""
       AI_MIGRATION_DSN: ""
       AI_COMMIT_DSN: ""
@@ -1132,10 +1205,10 @@ services:
         TARGET: upload-worker
     environment:
       <<: *app-environment
+      AI_COMMAND_SERVICE_TOKEN: "${AI_COMMAND_SERVICE_TOKEN:-}"
       DASHSCOPE_API_KEY: ""
       AI_INTENT_MIGRATION_DSN: ""
       AI_CONTROL_MIGRATION_DSN: ""
-      AI_PROCESSING_SIGNING_SEED: ""
       AI_SCOPE_SIGNING_SEED: ""
       AI_MIGRATION_DSN: ""
       AI_COMMIT_DSN: ""

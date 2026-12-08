@@ -220,10 +220,10 @@ func TestExpiryScanRetainsComputedAndStoppedWork(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if err := c.Control.ScanExpiry(ctx, c.Business, token, 1); err != nil {
+	if err := ScanExpiry(ctx, c.Control, c.Business, token, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Control.ScanExpiry(ctx, c.Business, token, 1); err != nil {
+	if err := ScanExpiry(ctx, c.Control, c.Business, token, 1); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
@@ -245,10 +245,10 @@ func TestExpiryScanRetainsComputedAndStoppedWork(t *testing.T) {
 	if err := c.Business.Table("upload_sessions").Where("id=?", in.SessionID).Update("status", upload.StatusCreated).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Control.ScanExpiry(ctx, c.Business, token, 100); err != nil {
+	if err := ScanExpiry(ctx, c.Control, c.Business, token, 100); err != nil {
 		t.Fatal(err)
 	} // wraps cursor
-	if err := c.Control.ScanExpiry(ctx, c.Business, token, 100); err != nil {
+	if err := ScanExpiry(ctx, c.Control, c.Business, token, 100); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Control.DB.First(&task, "id=?", task.ID).Error; err != nil {
@@ -260,7 +260,7 @@ func TestExpiryScanRetainsComputedAndStoppedWork(t *testing.T) {
 	if err := c.Control.DB.Table("quarantines").Where("identity LIKE 'expiry-contradiction:%'").Count(&count).Error; err != nil || count != 1 {
 		t.Fatal("contradiction not recorded", count, err)
 	}
-	if err := c.Control.ScanExpiry(ctx, c.Business, uuid.New(), 100); !errors.Is(err, asynccontrol.ErrLost) {
+	if err := ScanExpiry(ctx, c.Control, c.Business, uuid.New(), 100); !errors.Is(err, asynccontrol.ErrLost) {
 		t.Fatal("stale scanner accepted", err)
 	}
 }

@@ -42,6 +42,7 @@ const (
 	Failed         = "failed"
 	Quarantined    = "quarantined"
 	NeedsAttention = "needs_attention"
+	CoreRetireTask = "core.rpc.ai.retire"
 )
 
 func Terminal(state string) bool {
@@ -58,6 +59,8 @@ type Definition struct {
 	BusinessEffect    bool // Deprecated: use Target() to resolve legacy definitions.
 	EffectTarget      string
 	Converge          bool
+	CanDefer          bool
+	Isolate           bool
 	Priority          int
 }
 
@@ -74,6 +77,10 @@ func CoreRegistry() Registry {
 		add(kind, "upload", 10*time.Minute, 0, true)
 	}
 	add("upload.verify", "object", 30*time.Minute, 0, true)
+	add(CoreRetireTask, "core-rpc", 10*time.Second, 1, false)
+	retire := r[CoreRetireTask]
+	retire.Isolate = true
+	r[CoreRetireTask] = retire
 	add("thumbnail", "media", 5*time.Minute, 2, false)
 	add("cache.version.publish", "cache", time.Minute, 1, false)
 	r["cache.ai.version.publish"] = Definition{Kind: "cache.ai.version.publish", Queue: "cache", Timeout: time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectAI, Priority: 1}
@@ -83,6 +90,11 @@ func CoreRegistry() Registry {
 	for _, kind := range []string{"upload.expire", "object.authorize_delete", "failure.converge"} {
 		add(kind, "core-command", time.Minute, 0, false)
 	}
+	for _, kind := range []string{"upload.expire", "object.authorize_delete"} {
+		def := r[kind]
+		def.CanDefer = true
+		r[kind] = def
+	}
 	r["ai.index"] = Definition{Kind: "ai.index", Queue: "ai", Timeout: 30 * time.Minute, Lifetime: 24 * time.Hour, Priority: 2}
 	r["ai.reprocess"] = Definition{Kind: "ai.reprocess", Queue: "ai", Timeout: 30 * time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectCore, Converge: true, Priority: 1}
 	r["search.project"] = Definition{Kind: "search.project", Queue: "search", Timeout: 5 * time.Minute, Lifetime: 24 * time.Hour, Priority: 2}
@@ -90,7 +102,8 @@ func CoreRegistry() Registry {
 }
 
 type Task struct {
-	DispatchState                                                                                            string `gorm:"default:pending"`
+	ChainID                                                                                                  *uuid.UUID `gorm:"type:uuid"`
+	DispatchState                                                                                            string     `gorm:"default:pending"`
 	DispatchNotBefore                                                                                        time.Time
 	PublishToken                                                                                             *uuid.UUID `gorm:"type:uuid"`
 	PublishLeaseUntil, PublishConfirmedAt                                                                    *time.Time

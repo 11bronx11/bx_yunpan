@@ -19,7 +19,7 @@ func (s *Store) RunDirectWorker(ctx context.Context, b *Broker, queue string, co
 				}
 				return d.Ack()
 			}
-			t, claimed, err := s.Claim(parent, d.Notice)
+			t, claimed, err := s.claimDirect(parent, d.Notice, queue)
 			if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) {
 				if e := s.QuarantineMessage(parent, d.Raw, err.Error()); e != nil {
 					return e

@@ -35,6 +35,7 @@ type (
 		Business    *gorm.DB // explicitly read-only connection to the business primary
 		Source      string
 		SourceTable string
+		PlanDomain  string
 		ModuleName  string
 		Rows, Bytes int
 		Plan        Planner
@@ -54,7 +55,7 @@ func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
 	if table == "" {
 		table = "outbox_events"
 	}
-	if table != "outbox_events" && table != "ai_cache_projection_outbox" {
+	if table != "outbox_events" && table != "ai_cache_projection_outbox" && table != "ai_task_outbox" {
 		return nil, ErrInvalid
 	}
 	var events []Event
@@ -79,7 +80,7 @@ func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
 }
 
 func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
-	if r.Rows <= 0 || r.Bytes <= 0 || r.Plan == nil {
+	if r.Rows <= 0 || r.Bytes <= 0 || (r.Plan == nil && r.PlanDomain == "") {
 		return 0, ErrInvalid
 	}
 	if err := r.Control.DB.WithContext(ctx).Exec("INSERT INTO relay_positions(source) VALUES(?) ON CONFLICT DO NOTHING", r.Source).Error; err != nil {
@@ -96,10 +97,12 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 	// Bound snapshots and business reads. No business locks or remote calls while
 	// holding control locks; a failed plan is durably isolated instead of skipped.
 	type planned struct {
-		event  Event
-		specs  []Spec
-		reason string
-		digest string
+		event      Event
+		specs      []Spec
+		plan       *TaskPlan
+		planDigest string
+		reason     string
+		digest     string
 	}
 	plans := make([]planned, 0, len(events))
 	for _, e := range events {
@@ -111,12 +114,22 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 		digest, _, digestErr := Digest(identity)
 		var specs []Spec
 		var planErr error
+		var plan *TaskPlan
+		var planDigest string
 		if digestErr != nil {
 			planErr = digestErr
 		} else if len(e.Payload) > r.Bytes {
 			planErr = fmt.Errorf("event exceeds maximum payload: %d", len(e.Payload))
-		} else {
+		} else if e.EventType == TaskPlanEvent && r.PlanDomain != "" {
+			var decoded TaskPlan
+			decoded, planDigest, planErr = r.Control.Registry.parsePlan(e.Payload, r.PlanDomain)
+			if planErr == nil {
+				plan = &decoded
+			}
+		} else if r.Plan != nil {
 			specs, planErr = r.Plan(ctx, e)
+		} else {
+			planErr = ErrInvalid
 		}
 		if planErr != nil && digestErr == nil && len(e.Payload) <= r.Bytes && !errors.Is(planErr, ErrInvalid) {
 			return 0, planErr
@@ -125,7 +138,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 		if planErr != nil {
 			reason = planErr.Error()
 		}
-		plans = append(plans, planned{e, specs, reason, digest})
+		plans = append(plans, planned{e, specs, plan, planDigest, reason, digest})
 	}
 	err = r.Control.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var live int64
@@ -158,6 +171,9 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 				continue
 			}
 			plan, _ := json.Marshal(item.specs)
+			if item.plan != nil {
+				plan = e.Payload
+			}
 			status := "accepted"
 			if item.reason != "" {
 				status = Quarantined
@@ -168,6 +184,21 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 			}
 			if item.reason != "" {
 				if err := r.Control.quarantine(tx, "event:"+e.ID.String(), nil, item.reason, e.Payload); err != nil {
+					return err
+				}
+				continue
+			}
+			if item.plan != nil {
+				err := r.Control.acceptPlan(tx, *item.plan, r.PlanDomain, item.planDigest, e)
+				if errors.Is(err, ErrConflict) {
+					const reason = "task plan identity input conflict"
+					if err := tx.Table("event_inbox").Where("id=?", e.ID).Updates(map[string]any{"status": Quarantined, "reason": reason}).Error; err != nil {
+						return err
+					}
+					if err := r.Control.quarantine(tx, "event:"+e.ID.String(), nil, reason, nil); err != nil {
+						return err
+					}
+				} else if err != nil {
 					return err
 				}
 				continue

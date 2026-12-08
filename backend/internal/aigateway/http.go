@@ -1,5 +1,4 @@
-// Package aigateway adapts authenticated HTTP to AI v2. Commands and user jobs
-// are business-local; this package never opens an AI or control SQL connection.
+// Package aigateway adapts authenticated HTTP to AI v2.
 package aigateway
 
 import (
@@ -41,6 +40,7 @@ type HTTP struct {
 	Limiter                  ai.RequestLimiter
 	DB                       *gorm.DB
 	Client                   pbv2.AIQueryServiceClient
+	Commands                 *core.IndexNotifier
 	ScopeKey                 ed25519.PrivateKey
 	Profile                  aiprotocol.Profile
 	Enabled                  bool
@@ -164,12 +164,12 @@ func (h *HTTP) fail(c *gin.Context, err error) {
 		code = "ai.invalid_scope"
 		httpCode = 400
 		message = "文件范围或请求参数无效"
-	case strings.HasPrefix(err.Error(), "ai.idempotency_conflict"):
+	case status.Code(err) == codes.AlreadyExists || err.Error() == "ai.idempotency_conflict":
 		code = "ai.idempotency_conflict"
 		httpCode = 409
 		message = "同一请求标识对应的参数不同"
-	case strings.HasPrefix(err.Error(), "ai.capability_"):
-		code = err.Error()
+	case strings.HasPrefix(status.Convert(err).Message(), "ai.capability_"):
+		code = status.Convert(err).Message()
 		httpCode = 422
 		message = "当前文件或配置不支持所选能力"
 	default:
@@ -528,8 +528,7 @@ func (h *HTTP) reprocess(c *gin.Context) {
 	if !h.rate(c, "reprocess") {
 		return
 	}
-	// Acceptance requires no AI connection. Disabled AI is an explicit product setting.
-	if !h.Enabled {
+	if !h.Enabled || h.Commands == nil {
 		h.fail(c, status.Error(codes.Unavailable, "ai.unavailable"))
 		return
 	}
@@ -547,16 +546,25 @@ func (h *HTTP) reprocess(c *gin.Context) {
 		h.fail(c, aiprotocol.ErrInvalid)
 		return
 	}
-	if body.Profile != "" && body.Profile != h.Profile.ID {
+	key := c.GetHeader("Idempotency-Key")
+	if len(key) < 1 || len(key) > 200 {
 		h.fail(c, aiprotocol.ErrInvalid)
 		return
 	}
-	job, effective, err := core.RequestReprocess(c.Request.Context(), h.DB, owner, id, c.GetHeader("Idempotency-Key"), body.Targets, h.Profile)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), max(time.Second, h.QueryTimeout))
+	defer cancel()
+	ref, grant, err := h.Commands.ProcessingGrant(ctx, aiprotocol.ReprocessID(owner, key), owner, id, uuid.Nil, 0)
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(202, gin.H{"id": job.ID, "job_id": job.ID, "status": job.Status, "task_type": job.TaskType, "requested_targets": effective, "poll_after_ms": 2000})
+	result, err := h.Commands.Client.Reprocess(ctx, &pbv2.ReprocessRequest{IdempotencyKey: key, OwnerId: owner.String(), FileId: id.String(),
+		Object: ref, ProcessingGrant: grant, Targets: body.Targets, Profile: body.Profile})
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(202, gin.H{"id": result.JobId, "job_id": result.JobId, "status": result.State, "task_type": "ai.reprocess.v2", "requested_targets": result.Targets, "poll_after_ms": 2000})
 }
 
 func (h *HTTP) job(c *gin.Context) {
@@ -566,12 +574,36 @@ func (h *HTTP) job(c *gin.Context) {
 		h.fail(c, status.Error(codes.NotFound, "job unavailable"))
 		return
 	}
-	var job core.Job
-	if err := h.DB.WithContext(c.Request.Context()).Where("id=? AND owner_id=?", id, owner).Take(&job).Error; err != nil {
-		h.fail(c, status.Error(codes.NotFound, "job unavailable"))
+	if !h.available(c) {
 		return
 	}
-	var request core.JobRequest
-	_ = h.DB.WithContext(c.Request.Context()).Where("job_id=?", id).Find(&request).Error
-	c.JSON(200, gin.H{"id": job.ID, "status": job.Status, "progress": job.Progress, "task_type": job.TaskType, "error_code": job.ErrorCode, "error_message": job.ErrorMessage, "requested_targets": request.RequestedTargets, "capability_outcomes": request.CapabilityOutcomes, "result_version_refs": request.ResultVersionRefs, "poll_after_ms": 2000})
+	ctx, cancel := context.WithTimeout(c.Request.Context(), max(time.Second, h.QueryTimeout))
+	defer cancel()
+	token, err := h.grant(ctx, owner, aiprotocol.Scope{Mode: "all"})
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	job, err := h.Client.GetJob(ctx, &pbv2.GetJobRequest{JobId: id.String(), Grant: token})
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	var code, message any
+	if job.ErrorCode != "" {
+		code = job.ErrorCode
+	}
+	if job.ErrorMessage != "" {
+		message = job.ErrorMessage
+	}
+	outcomes, refs := job.CapabilityOutcomes, job.ResultVersionRefs
+	if outcomes == nil {
+		outcomes = map[string]string{}
+	}
+	if refs == nil {
+		refs = map[string]string{}
+	}
+	c.JSON(200, gin.H{"id": job.Id, "status": job.Status, "progress": job.Progress, "task_type": job.TaskType,
+		"error_code": code, "error_message": message, "requested_targets": job.RequestedTargets,
+		"capability_outcomes": outcomes, "result_version_refs": refs, "poll_after_ms": 2000})
 }

@@ -270,7 +270,15 @@ func (s *Service) ValidateEvidence(ctx context.Context, r *pb.ValidateEvidenceRe
 
 func (s *Service) GetObjectForProcessing(ctx context.Context, r *pb.ProcessingRequest) (*pb.ProcessingResponse, error) {
 	var g aiprotocol.ProcessingGrant
-	if serviceauth.Verify(s.ProcessingKey, r.Grant, "core-processing-v1", &g) != nil || g.Action != "object.read" || g.Deadline <= time.Now().Unix() || g.InputIdentity != r.InputIdentity || g.IntentID.String() != r.IntentId || g.ObjectID.String() != r.ObjectId || g.ContentGeneration != r.ContentGeneration {
+	if serviceauth.Verify(s.ProcessingKey, r.Grant, "core-processing-v1", &g) != nil {
+		var object aiprotocol.ObjectProcessingGrant
+		if serviceauth.Verify(s.ProcessingKey, r.Grant, "core-processing-v2", &object) != nil || object.RequestID == uuid.Nil || object.ObjectID == uuid.Nil {
+			return nil, status.Error(codes.PermissionDenied, "invalid processing grant")
+		}
+		g = aiprotocol.ProcessingGrant{IntentID: object.RequestID, ObjectID: object.ObjectID,
+			ContentGeneration: object.ContentGeneration, ContentHash: object.ContentHash, Deadline: object.Deadline, Action: object.Action}
+	}
+	if g.Action != "object.read" || g.Deadline <= time.Now().Unix() || g.InputIdentity != r.InputIdentity || g.IntentID.String() != r.IntentId || g.ObjectID.String() != r.ObjectId || g.ContentGeneration != r.ContentGeneration {
 		return nil, status.Error(codes.PermissionDenied, "invalid processing grant")
 	}
 	var o struct {
