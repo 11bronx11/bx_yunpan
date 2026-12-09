@@ -263,7 +263,7 @@ func TestDirectAIProcessSIGKILLWindows(t *testing.T) {
 			}
 			wantState, wantOutcome := asynccontrol.Done, asynccontrol.Succeeded
 			if window == "before-receipt" {
-				wantState, wantOutcome = asynccontrol.Stopped, asynccontrol.NeedsAttention
+				wantState, wantOutcome = asynccontrol.Stopped, asynccontrol.ExecutionAttemptsExhausted
 			}
 			if current.State != wantState || current.Outcome != wantOutcome || current.Attempts != 1 || recomputes.Load() != 0 {
 				t.Fatal("incorrect crash recovery", current.State, current.Outcome, current.Attempts, recomputes.Load())

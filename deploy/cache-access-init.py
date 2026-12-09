@@ -37,12 +37,22 @@ def initialize(admin_key, role_key, grants):
 
 try:
     initialize("POSTGRES_PRIMARY_DSN", "CACHE_RECEIPT_DSN", [
+        "GRANT SELECT ON cache_domains,folder_read_versions,owner_read_versions,media_read_versions,file_entries,file_objects,object_variants,shares TO {role};",
         "GRANT SELECT,INSERT ON cache_projection_receipts TO {role};",
         "REVOKE UPDATE,DELETE ON cache_projection_receipts FROM {role};",
     ])
+    initialize("POSTGRES_PRIMARY_DSN", "CORE_OUTBOX_DSN", [
+        "GRANT SELECT ON outbox_events TO {role};",
+        "ALTER ROLE {role} SET default_transaction_read_only=on;",
+    ])
     if os.environ.get("AI_ENABLED", "false") == "true":
+        initialize("AI_MIGRATION_DSN", "AI_OUTBOX_DSN", [
+            "GRANT SELECT ON ai_task_outbox,ai_cache_projection_outbox TO {role};",
+            "ALTER ROLE {role} SET default_transaction_read_only=on;",
+        ])
         initialize("AI_MIGRATION_DSN", "AI_CACHE_SOURCE_DSN", [
-            "GRANT SELECT ON ai_task_outbox,ai_cache_projection_outbox,ai_published_read_versions,cache_domains,cache_projection_receipts TO {role};",
+            "GRANT SELECT ON ai_published_read_versions,cache_domains,cache_projection_receipts TO {role};",
+            "REVOKE SELECT ON ai_task_outbox,ai_cache_projection_outbox FROM {role};",
             "ALTER ROLE {role} SET default_transaction_read_only=on;",
         ])
         initialize("AI_MIGRATION_DSN", "AI_CACHE_RECEIPT_DSN", [

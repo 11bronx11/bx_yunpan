@@ -42,9 +42,86 @@ func pack(kind, key, owner, resource string, in asyncprotocol.Input) asynccontro
 	return asynccontrol.Spec{Kind: kind, SemanticKey: key, OwnerKey: owner, ResourceKey: resource, ShardKey: shard, Input: b}
 }
 
+type outboxTaskContext struct {
+	Input        *asyncprotocol.Input `json:"input"`
+	Kind         string               `json:"kind"`
+	AvailableAt  time.Time            `json:"available_at"`
+	CreatedAt    time.Time            `json:"created_at"`
+	GCEligibleAt time.Time            `json:"gc_eligible_at"`
+	Ignore       bool                 `json:"ignore"`
+}
+
+// PlanOutbox registers Core work using only the persisted event and its task context.
+func (p *Planner) PlanOutbox(ctx context.Context, e asynccontrol.Event) ([]asynccontrol.Spec, error) {
+	switch e.EventType {
+	case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1,
+		eventcontract.EventObjectVerifyRequestedV1, eventcontract.EventObjectReadyV1,
+		eventcontract.EventMediaThumbnailRequestedV1, eventcontract.EventObjectGCRequestedV1:
+		var data outboxTaskContext
+		if json.Unmarshal(e.TaskContext, &data) != nil || (!data.Ignore && data.Input == nil) {
+			return nil, fmt.Errorf("%w: missing Core outbox task context", asynccontrol.ErrInvalid)
+		}
+		if data.Ignore {
+			return nil, nil
+		}
+		in := *data.Input
+		switch e.EventType {
+		case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1:
+			if in.OperationID != e.AggregateID || data.Kind == "" || data.AvailableAt.IsZero() ||
+				(data.Kind == storageops.MultipartComplete && (in.SessionID == uuid.Nil || in.OwnerID == uuid.Nil)) {
+				return nil, asynccontrol.ErrInvalid
+			}
+			owner, resource := "", "operation:"+in.OperationID.String()
+			if in.SessionID != uuid.Nil {
+				owner, resource = "owner:"+in.OwnerID.String(), "session:"+in.SessionID.String()
+			}
+			if in.ObjectID != uuid.Nil {
+				resource = "object:" + in.ObjectID.String()
+			}
+			task := pack(data.Kind, data.Kind+":"+in.OperationID.String(), owner, resource, in)
+			task.NotBefore = data.AvailableAt
+			if data.Kind == "multipart.sweep" {
+				task.NotBefore = data.CreatedAt.Add(p.outputSafety())
+			}
+			return []asynccontrol.Spec{task}, nil
+		case eventcontract.EventObjectVerifyRequestedV1:
+			if in.SessionID != e.AggregateID || in.OwnerID == uuid.Nil || in.Bucket == "" || in.Key == "" {
+				return nil, asynccontrol.ErrInvalid
+			}
+			return []asynccontrol.Spec{pack("upload.verify", "upload.verify:"+in.SessionID.String()+":v1",
+				"owner:"+in.OwnerID.String(), "session:"+in.SessionID.String(), in)}, nil
+		default:
+			if in.ObjectID != e.AggregateID || in.ContentGeneration < 1 || in.Bucket == "" || in.Key == "" {
+				return nil, asynccontrol.ErrInvalid
+			}
+			resource := "object:" + in.ObjectID.String()
+			if e.EventType == eventcontract.EventObjectGCRequestedV1 {
+				task := pack("object.authorize_delete", fmt.Sprintf("object.gc:%s:%d:%d", in.ObjectID, in.ContentGeneration, in.DeletionGeneration), "", resource, in)
+				eligible := data.GCEligibleAt
+				if eligible.IsZero() {
+					eligible = e.CreatedAt
+				}
+				task.NotBefore = eligible.Add(p.GCDelay)
+				return []asynccontrol.Spec{task}, nil
+			}
+			key := fmt.Sprintf("thumbnail:%s:%d:v1", in.ObjectID, in.ContentGeneration)
+			return []asynccontrol.Spec{pack("thumbnail", key, "", resource, in)}, nil
+		}
+	default:
+		return p.Plan(ctx, e)
+	}
+}
+
+func (p *Planner) outputSafety() time.Duration {
+	if p.OutputSafety == 0 {
+		return time.Hour
+	}
+	return p.OutputSafety
+}
+
+// Plan resolves historical events for the offline importer and its fixtures.
 func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontrol.Spec, error) {
 	var tasks []asynccontrol.Spec
-	db := p.Read.WithContext(ctx)
 	switch e.EventType {
 	case readprotocol.Event:
 		var bundle readprotocol.Bundle
@@ -65,6 +142,7 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 		return nil, nil
 
 	case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1:
+		db := p.Read.WithContext(ctx)
 		var payload eventcontract.StorageOperationRecoverV1
 		if err := json.Unmarshal(e.Payload, &payload); err != nil {
 			return nil, fmt.Errorf("%w: storage payload", asynccontrol.ErrInvalid)
@@ -121,11 +199,7 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 		task := pack(op.OperationType, op.OperationType+":"+op.ID.String(), owner, resource, in)
 		task.NotBefore = op.AvailableAt
 		if op.OperationType == "multipart.sweep" {
-			safety := p.OutputSafety
-			if safety == 0 {
-				safety = time.Hour
-			}
-			task.NotBefore = op.CreatedAt.Add(safety)
+			task.NotBefore = op.CreatedAt.Add(p.outputSafety())
 		}
 		tasks = append(tasks, task)
 	case eventcontract.EventUploadExpiryRequestedV1:
@@ -138,13 +212,13 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 		tasks = append(tasks, t)
 	case eventcontract.EventObjectVerifyRequestedV1:
 		var s upload.Session
-		if err := db.First(&s, "id=?", e.AggregateID).Error; err != nil {
+		if err := p.Read.WithContext(ctx).First(&s, "id=?", e.AggregateID).Error; err != nil {
 			return nil, missingResource(err)
 		}
 		tasks = append(tasks, pack("upload.verify", "upload.verify:"+s.ID.String()+":v1", "owner:"+s.UserID.String(), "session:"+s.ID.String(), asyncprotocol.Input{SessionID: s.ID, OwnerID: s.UserID, Bucket: s.Bucket, Key: s.ObjectKey, SHA256: s.DeclaredSHA256, Size: s.SizeBytes, Mime: s.MimeType}))
 	case eventcontract.EventObjectReadyV1, eventcontract.EventMediaThumbnailRequestedV1, eventcontract.EventObjectGCRequestedV1:
 		var o objectstore.Object
-		if err := db.First(&o, "id=?", e.AggregateID).Error; err != nil {
+		if err := p.Read.WithContext(ctx).First(&o, "id=?", e.AggregateID).Error; err != nil {
 			return nil, missingResource(err)
 		}
 		resource := "object:" + o.ID.String()

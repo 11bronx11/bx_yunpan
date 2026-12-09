@@ -13,6 +13,7 @@ type Published struct {
 	EmbeddingSetID    uuid.UUID `json:"embedding_set_id,omitempty"`
 	RowCount          int64     `json:"row_count"`
 	Coverage          string    `json:"coverage,omitempty"`
+	ErrorCode         string    `json:"error_code,omitempty"`
 }
 
 func (p Published) Validate() error {

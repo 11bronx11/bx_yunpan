@@ -129,7 +129,7 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 	if m.lane != "business" {
 		return m.directBaseline(db, version)
 	}
-	const baselineVersion, legacyVersion, latestVersion = 7, 39, 8
+	const baselineVersion, legacyVersion, directVersion, latestVersion = 7, 39, 8, 9
 	var identity, media, legacy, latest bool
 	err = db.QueryRow(`
 		SELECT to_regclass(format('%I.user_quota_usage', current_schema())) IS NOT NULL,
@@ -141,7 +141,7 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 	if err != nil {
 		return version, false, err
 	}
-	if version == latestVersion && !latest || !identity || (version >= baselineVersion && !media) || (legacy && !media) {
+	if (version >= directVersion && version <= latestVersion && !latest) || !identity || (version >= baselineVersion && !media) || (legacy && !media) {
 		return version, false, fmt.Errorf("upgrade the business schema to version %d with its original migration files first", legacyVersion)
 	}
 	if m.command == "down-one" && (version == legacyVersion || (legacy && version <= baselineVersion)) {
@@ -162,7 +162,7 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 }
 
 func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool, error) {
-	baselineVersion, legacyVersion, latestVersion := 3, 7, 4
+	baselineVersion, legacyVersion, directVersion, latestVersion := 3, 7, 4, 6
 	latestMarker := `to_regclass(format('%I.task_chains', current_schema())) IS NOT NULL`
 	baselineMarker := `to_regclass(format('%I.control_settings', current_schema())) IS NULL
 		OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(format('%I.control_settings', current_schema()))
@@ -171,7 +171,7 @@ func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool,
 		WHERE attrelid=to_regclass(format('%I.ai_job_task_links', current_schema()))
 		  AND attname='completion_refs' AND NOT attisdropped)`
 	if m.lane == "ai" {
-		baselineVersion, legacyVersion, latestVersion = 5, 13, 6
+		baselineVersion, legacyVersion, directVersion, latestVersion = 5, 13, 6, 6
 		latestMarker = `to_regclass(format('%I.ai_task_outbox', current_schema())) IS NOT NULL`
 		baselineMarker = `to_regclass(format('%I.ai_migration_runs', current_schema())) IS NULL`
 		finalMarker = `to_regclass(format('%I.ai_summary_nodes', current_schema())) IS NOT NULL
@@ -182,7 +182,7 @@ func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool,
 		return version, false, err
 	}
 	partial := baseline && version >= 1 && version < baselineVersion
-	if !partial && !(final && (version == baselineVersion || version == legacyVersion)) && !(latest && version == latestVersion) {
+	if !partial && !(final && (version == baselineVersion || version == legacyVersion)) && !(latest && version >= directVersion && version <= latestVersion) {
 		return version, false, fmt.Errorf("upgrade the %s database to its final schema with the matching release first", m.lane)
 	}
 	if m.command == "down-one" {

@@ -49,7 +49,16 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	if a.Critical, err = open(cfg.Async.ControlDSN, cfg.Async.CriticalMaxOpen, 1); err != nil {
 		return fail(err)
 	}
-	readDSN, err := readOnlyDSN(cfg.Async.BusinessReadDSN)
+	sourceDSN := cfg.Async.BusinessReadDSN
+	switch role {
+	case "async-control":
+		sourceDSN = cfg.Async.CoreOutboxDSN
+	case "cache-worker":
+		sourceDSN = cfg.ReadCache.CoreReceiptDSN
+	case "ai-cache-worker":
+		sourceDSN = cfg.ReadCache.AISourceDSN
+	}
+	readDSN, err := readOnlyDSN(sourceDSN)
 	if err != nil {
 		return fail(err)
 	}
@@ -57,11 +66,19 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 		return fail(err)
 	}
 	var writable bool
-	if err := a.Read.Raw("SELECT has_table_privilege(current_user,'file_entries','INSERT,UPDATE,DELETE') OR has_table_privilege(current_user,'upload_sessions','INSERT,UPDATE,DELETE')").Scan(&writable).Error; err != nil {
-		return fail(err)
-	}
-	if writable {
-		return fail(errors.New("POSTGRES_READONLY_DSN role must not have business write privileges"))
+	if role != "async-control" && role != "ai-cache-worker" {
+		if err := a.Read.Raw("SELECT has_table_privilege(current_user,'file_entries','INSERT,UPDATE,DELETE') OR has_table_privilege(current_user,'upload_sessions','INSERT,UPDATE,DELETE')").Scan(&writable).Error; err != nil {
+			return fail(err)
+		}
+		if writable {
+			return fail(errors.New("POSTGRES_READONLY_DSN role must not have business write privileges"))
+		}
+	} else if role == "async-control" {
+		rows, err := a.Read.Raw("SELECT task_context FROM outbox_events LIMIT 0").Rows()
+		if err != nil {
+			return fail(err)
+		}
+		_ = rows.Close()
 	}
 	var controlIdentity, businessIdentity string
 	identity := `SELECT current_database()||':'||COALESCE(inet_server_addr()::text,'local')||':'||COALESCE(inet_server_port()::text,'local')`
@@ -76,10 +93,13 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	if controlIdentity == businessIdentity {
 		return fail(errors.New("business and control pools resolve to the same database"))
 	}
-	if role == "cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" || role == "core-rpc-worker" {
+	if role == "cache-worker" || role == "ai-cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" || role == "core-rpc-worker" {
 		writerDSN := cfg.Postgres.PrimaryDSN
-		if role == "cache-worker" {
+		switch role {
+		case "cache-worker":
 			writerDSN = cfg.ReadCache.CoreReceiptDSN
+		case "ai-cache-worker":
+			writerDSN = cfg.ReadCache.AIReceiptDSN
 		}
 		if a.Business, err = open(writerDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency+1)), cfg.Postgres.MaxIdleConns); err != nil {
 			return fail(err)

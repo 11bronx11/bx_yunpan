@@ -3,6 +3,8 @@ package aisystem
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,8 +14,10 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai/rag"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
+	corepb "github.com/11bronx11/bx_yunpan/backend/internal/core/pb"
 	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"gorm.io/gorm"
 )
 
@@ -273,7 +277,7 @@ func TestDirectAICompletionRegistersChildrenAndJobRefs(t *testing.T) {
 	}
 }
 
-func TestDirectAIUnknownReceiptClosesJobAsNeedsAttention(t *testing.T) {
+func TestDirectAIPermanentFailureClosesJobAfterCheckingReceipt(t *testing.T) {
 	db, s := directDatabases(t)
 	ctx := context.Background()
 	in := testInput()
@@ -317,7 +321,117 @@ func TestDirectAIUnknownReceiptClosesJobAsNeedsAttention(t *testing.T) {
 		t.Fatal("job left waiting after final receipt check", e)
 	}
 	conclusion, e := decode[aiprotocol.JobFinish](finish.Input)
-	if e != nil || conclusion.Status != asynccontrol.NeedsAttention || conclusion.Outcomes["text"] != asynccontrol.NeedsAttention {
-		t.Fatal("unknown commit was reported as failure", conclusion, e)
+	if e != nil || conclusion.Status != "failed" || conclusion.Outcomes["text"] != asynccontrol.PermanentFailure {
+		t.Fatal("permanent failure reason was lost", conclusion, e)
+	}
+}
+
+type sourceTestCore struct {
+	corepb.CoreReadServiceClient
+	object *corepb.ProcessingResponse
+}
+
+func (c sourceTestCore) GetObjectForProcessing(context.Context, *corepb.ProcessingRequest, ...grpc.CallOption) (*corepb.ProcessingResponse, error) {
+	return c.object, nil
+}
+
+type sourceTestParser struct{ calls int }
+
+func (p *sourceTestParser) Parse(context.Context, ai.ParseRequest) (ai.ParseResult, error) {
+	p.calls++
+	return ai.ParseResult{
+		ParserID: "test", ParserVersion: "v1",
+		Sections: []ai.Section{{Kind: "paragraph", Text: "PDF text\x00with NUL"}},
+	}, nil
+}
+
+func TestDirectSourceStorageRejectsNULWithoutRetry(t *testing.T) {
+	db, s := directDatabases(t)
+	ctx := context.Background()
+	body := []byte("pdf fixture")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	in := testInput()
+	in.Intent.MediaType = "application/pdf"
+	in.Intent.Size, in.Intent.ContentHash = int64(len(body)), aiprotocol.Hash(body)
+	in.Intent.Targets = []string{"source", "text"}
+	in.Profile.EnableVectors, in.Profile.EnableSummary = false, false
+	in.ProjectionBackends = []string{"postgres"}
+	publisher := &Publisher{DB: db, Control: s}
+	applyDirectIntent(t, publisher, in)
+	in.Intent.JobID = uuid.New()
+	j := job{
+		ID: in.Intent.JobID, ObjectID: in.Intent.ObjectID, ContentGeneration: in.Intent.ContentGeneration,
+		Status: "planning", RequestDigest: aiprotocol.HashJSON(in.Intent),
+		RequestedTargets:   jsonValue(in.Intent.Targets),
+		PlanInput:          jsonValue(savedPlan{Input: in, Deadline: time.Now().Add(time.Hour)}),
+		CapabilityOutcomes: jsonValue(map[string]string{}),
+		ResultVersionRefs:  jsonValue(map[string]string{}),
+	}
+	if err := db.Create(&j).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileJobs(ctx, db, s, 10); err != nil {
+		t.Fatal(err)
+	}
+	relay := asynccontrol.Relay{Control: s, Business: db, Source: "ai-task-primary",
+		SourceTable: "ai_task_outbox", PlanDomain: asynccontrol.EffectAI, Rows: 10, Bytes: 1 << 20}
+	leader, ok, err := s.AcquireModule(ctx, "relay", "test")
+	if err != nil || !ok {
+		t.Fatal("acquire relay", ok, err)
+	}
+	if n, err := relay.Step(ctx, leader); err != nil || n == 0 {
+		t.Fatal("receive source plan", n, err)
+	}
+	parser := &sourceTestParser{}
+	worker := &DirectWorker{
+		Publisher: publisher,
+		Computer: &Computer{
+			DB: db, Parser: parser, Profile: in.Profile, HTTP: server.Client(),
+			Core: sourceTestCore{object: &corepb.ProcessingResponse{
+				ReadUrl: server.URL, Size: in.Intent.Size, Sha256: in.Intent.ContentHash,
+			}},
+		},
+	}
+	reserved, ok, err := s.Reserve(ctx, "ai-content")
+	if err != nil || !ok || reserved.ID != asynccontrol.PlanTaskID(j.ID, stageKey(sourceKind)) {
+		t.Fatal("reserve source task", reserved.ID, ok, err)
+	}
+	task, ok, err := s.Claim(ctx, reserved.Notice())
+	if err != nil || !ok {
+		t.Fatal("claim source task", ok, err)
+	}
+	completion, next, err := worker.Execute(ctx, task)
+	if err != nil || next != nil || completion.Outcome != asynccontrol.Failed || completion.ErrorCode != sourceStorageInvalidText || parser.calls != 1 {
+		t.Fatal("expected a storage failure after one parse", completion.Outcome, completion.ErrorCode, parser.calls, next, err)
+	}
+	receipt, found, err := worker.Lookup(ctx, task)
+	if err != nil || !found || receipt.Outcome != completion.Outcome || receipt.ErrorCode != completion.ErrorCode {
+		t.Fatal("failure receipt was not recoverable", receipt.Outcome, receipt.ErrorCode, found, err)
+	}
+	if err := s.Complete(ctx, task, receipt); err != nil {
+		t.Fatal(err)
+	}
+	var observed asynccontrol.Task
+	if err := s.DB.Take(&observed, "id=?", task.ID).Error; err != nil ||
+		observed.State != asynccontrol.Done || observed.Outcome != asynccontrol.Failed ||
+		observed.FailureReason != sourceStorageInvalidText || observed.Attempts != 1 {
+		t.Fatal("control task did not retain the storage failure", observed.State, observed.Outcome, observed.FailureReason, observed.Attempts, err)
+	}
+	var quarantineCount, sourceCount int64
+	if err := s.DB.Table("quarantines").Where("task_id=? AND reason=?", task.ID, sourceStorageInvalidText).Count(&quarantineCount).Error; err != nil || quarantineCount != 1 {
+		t.Fatal("missing source quarantine", quarantineCount, err)
+	}
+	if err := db.Table("ai_sources").Where("object_id=?", in.Intent.ObjectID).Count(&sourceCount).Error; err != nil || sourceCount != 0 {
+		t.Fatal("rejected text left a source version", sourceCount, err)
+	}
+	if err := ReconcileJobs(ctx, db, s, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Take(&j, "id=?", j.ID).Error; err != nil || j.Status != "failed" || j.Progress != 100 || j.ErrorCode == nil || *j.ErrorCode != sourceStorageInvalidText {
+		t.Fatal("job did not expose the storage failure", j.Status, j.Progress, j.ErrorCode, err)
 	}
 }

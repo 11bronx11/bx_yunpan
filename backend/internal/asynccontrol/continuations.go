@@ -28,7 +28,7 @@ func (d Definition) Target() string {
 }
 
 func WorkQueues() []string {
-	return []string{"cache", "upload", "object", "media", "gc", "core-command", "core-rpc", "ai-content", "ai-embedding", "ai-summary", "ai-project-text", "ai-project-vector", "ai-maintenance"}
+	return []string{CoreCacheQueue, AICacheQueue, "upload", "object", "media", "gc", "core-command", "core-rpc", "ai-content", "ai-embedding", "ai-summary", "ai-project-text", "ai-project-vector", "ai-maintenance"}
 }
 
 type Continuation struct {

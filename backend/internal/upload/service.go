@@ -247,7 +247,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 			ID: sessionID, UserID: userID, FolderID: input.FolderID, Filename: filename, FilenameNormalized: normalized,
 			DeclaredSHA256: input.SHA256, MimeType: input.MimeType, SizeBytes: input.SizeBytes, ReservedBytes: input.SizeBytes,
 			Bucket: s.bucket, ObjectKey: objectKey, StorageUploadID: "", PartSize: partSize, PartCount: partCount,
-			Status: StatusInitializing, IdempotencyKey: input.IdempotencyKey, ExpiresAt: time.Now().UTC().Add(s.config.SessionTTL), Version: 1,
+			Status: StatusInitializing, IdempotencyKey: input.IdempotencyKey, ExpiresAt: time.Now().UTC().Add(s.config.SessionTTL).Truncate(time.Microsecond), Version: 1,
 		}
 		if err := s.quota.ReserveQuota(tx, userID, input.SizeBytes); err != nil {
 			return ErrQuotaExceeded
@@ -262,7 +262,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 		if err != nil {
 			return err
 		}
-		if err := outbox.AddTyped(ctx, tx, eventcontract.EnvelopeInput{EventType: eventcontract.EventUploadExpiryRequestedV1, AggregateID: session.ID, AggregateVersion: 1, Producer: "core-api", Payload: eventcontract.UploadExpiryRequestedV1{UploadID: session.ID, OwnerID: session.UserID, ExpiresAt: session.ExpiresAt}}); err != nil {
+		if err := RequestExpiry(ctx, tx, session.ID, session.UserID, session.ExpiresAt); err != nil {
 			return err
 		}
 		started = &session

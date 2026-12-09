@@ -2,6 +2,9 @@ package aisystem
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
@@ -16,6 +19,16 @@ type DirectWorker struct {
 	Publisher *Publisher
 }
 
+const sourceStorageInvalidText = "ai.build.source_storage_invalid_text"
+
+type sourceStorageError struct{ cause error }
+
+func (e *sourceStorageError) Error() string {
+	return fmt.Sprintf("%s: %v", sourceStorageInvalidText, e.cause)
+}
+
+func (e *sourceStorageError) FailureCode() string { return sourceStorageInvalidText }
+
 func (w *DirectWorker) Lookup(ctx context.Context, t asynccontrol.Task) (asynccontrol.Completion, bool, error) {
 	return w.Publisher.Lookup(ctx, t)
 }
@@ -29,6 +42,15 @@ func (w *DirectWorker) Execute(ctx context.Context, t asynccontrol.Task) (asyncc
 		value = &ComputedValue{OutputID: uuid.NewSHA1(t.ID, []byte("output:"+t.InputDigest)), FailureCode: "ai.build.rejected"}
 	}
 	c, err := w.Publisher.ApplyDirect(ctx, t, value)
+	var sqlError interface{ SQLState() string }
+	if t.Kind == "ai.source.prepare" && errors.As(err, &sqlError) && sqlError.SQLState() == "22021" {
+		// The source transaction rolled back. Record the failure without storing
+		// the rejected text or running the parser again.
+		c, err = w.Publisher.ApplyDirect(ctx, t, &ComputedValue{OutputID: value.OutputID, FailureCode: sourceStorageInvalidText})
+		if err != nil {
+			err = &sourceStorageError{cause: err}
+		}
+	}
 	return c, nil, err
 }
 
@@ -41,6 +63,13 @@ func receiptCompletion(t asynccontrol.Task, r Receipt) (asynccontrol.Completion,
 		return asynccontrol.Completion{}, e
 	}
 	c := asynccontrol.Completion{TaskID: t.ID, InputDigest: r.InputDigest, ContractVersion: r.ContractVersion, Outcome: r.Outcome, Refs: refs}
+	if c.Outcome == asynccontrol.Failed {
+		var published aiprotocol.Published
+		if err := json.Unmarshal(refs, &published); err != nil {
+			return asynccontrol.Completion{}, err
+		}
+		c.ErrorCode = published.ErrorCode
+	}
 	return c, c.Validate(t)
 }
 
@@ -149,6 +178,7 @@ func (p *Publisher) ApplyDirect(ctx context.Context, t asynccontrol.Task, v *Com
 				return asynccontrol.ErrInvalid
 			}
 			outcome = asynccontrol.Failed
+			refs.ErrorCode = v.FailureCode
 			failed := map[string]string{"ai.source.prepare": "source", "ai.text.build": "text", "ai.embedding.generate": "vector", "ai.summary.generate": "summary"}[t.Kind]
 			caps := []string{failed}
 			if failed == "source" {

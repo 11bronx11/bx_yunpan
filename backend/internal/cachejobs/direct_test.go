@@ -48,7 +48,7 @@ func TestProjectionCrashWindowsAndReadOnlyFinalReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reserved, ok, err := store.Reserve(context.Background(), "cache")
+	reserved, ok, err := store.Reserve(context.Background(), asynccontrol.CoreCacheQueue)
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}

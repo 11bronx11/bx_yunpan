@@ -2,6 +2,9 @@ package outbox
 
 import (
 	"context"
+	"errors"
+
+	"github.com/google/uuid"
 
 	"go.opentelemetry.io/otel"
 	"gorm.io/gorm"
@@ -72,6 +75,18 @@ func IsV2Event(eventType string) bool {
 // transaction. New P0.3 events are skipped while the rollout flag is closed;
 // the business transaction still commits.
 func AddTyped(ctx context.Context, tx *gorm.DB, input eventcontract.EnvelopeInput) error {
+	return addTyped(ctx, tx, input, false)
+}
+
+// AddTypedOnce appends an event with a stable identity supplied by its producer.
+func AddTypedOnce(ctx context.Context, tx *gorm.DB, input eventcontract.EnvelopeInput) error {
+	if input.EventID == uuid.Nil {
+		return errors.New("outbox: stable event ID is required")
+	}
+	return addTyped(ctx, tx, input, true)
+}
+
+func addTyped(ctx context.Context, tx *gorm.DB, input eventcontract.EnvelopeInput, once bool) error {
 	if input.Trace == nil && ctx != nil {
 		carrier := TraceCarrier{}
 		otel.GetTextMapPropagator().Inject(ctx, carrier)
@@ -83,7 +98,7 @@ func AddTyped(ctx context.Context, tx *gorm.DB, input eventcontract.EnvelopeInpu
 	if err != nil {
 		return err
 	}
-	if err := AddEnvelopeContext(ctx, tx, envelope); err != nil {
+	if err := addEnvelope(tx, envelope, once); err != nil {
 		return err
 	}
 	return nil

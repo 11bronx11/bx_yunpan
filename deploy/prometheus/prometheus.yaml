@@ -39,7 +39,7 @@ scrape_configs:
   - job_name: bx-yunpan-ai
     metrics_path: /metrics
     dns_sd_configs:
-      - names: ["core-internal", "ai-query", "ai-content-worker", "ai-embedding-worker", "ai-summary-worker", "ai-text-projector", "ai-vector-projector"]
+      - names: ["core-internal", "ai-query", "ai-cache-worker", "ai-content-worker", "ai-embedding-worker", "ai-summary-worker", "ai-text-projector", "ai-vector-projector"]
         type: A
         port: 8083
     relabel_configs:

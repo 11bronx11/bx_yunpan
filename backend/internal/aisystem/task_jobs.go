@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2"
@@ -140,7 +141,7 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 		return tx.Model(j).Update("updated_at", gorm.Expr("clock_timestamp()")).Error
 	}
 	var stages []jobStage
-	if err := tx.Table("ai_job_stages").Where("job_id=?", j.ID).Find(&stages).Error; err != nil {
+	if err := tx.Table("ai_job_stages").Where("job_id=?", j.ID).Order("target,task_id").Find(&stages).Error; err != nil {
 		return err
 	}
 	statuses := make(map[uuid.UUID]asynccontrol.ChainTask, len(tasks))
@@ -158,27 +159,28 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 		return err
 	}
 	done, success := 0, 0
-	unknown := false
+	failureCode := ""
 	for _, stage := range stages {
 		task := statuses[stage.TaskID]
+		if !asynccontrol.Terminal(task.State) {
+			continue
+		}
 		outcome := stage.Outcome
-		if outcome == "" && asynccontrol.Terminal(task.State) {
+		reason := task.FailureReason
+		if outcome == "" || outcome == asynccontrol.NeedsAttention {
 			outcome = task.Outcome
-			if outcome == asynccontrol.Succeeded {
-				outcome = asynccontrol.NeedsAttention
+			if outcome == asynccontrol.Succeeded || outcome == asynccontrol.NeedsAttention || outcome == "" {
+				outcome, reason = asynccontrol.NoResult, asynccontrol.NoResult
 			}
-			if err := tx.Table("ai_job_stages").Where("job_id=? AND task_id=? AND outcome=''", j.ID, stage.TaskID).
+			if err := tx.Table("ai_job_stages").Where("job_id=? AND task_id=? AND outcome=?", j.ID, stage.TaskID, stage.Outcome).
 				Update("outcome", outcome).Error; err != nil {
 				return err
 			}
-			if contentTask(task.Kind) && (outcome == asynccontrol.Skipped || outcome == asynccontrol.NeedsAttention) {
-				if err := markInterruptedCapability(tx, saved.Input, stage, outcome); err != nil {
+			if contentTask(task.Kind) {
+				if err := markInterruptedCapability(tx, saved.Input, stage, buildFailureCode(reason, outcome)); err != nil {
 					return err
 				}
 			}
-		}
-		if outcome == "" {
-			continue
 		}
 		done++
 		if wants(targets, stage.Target) {
@@ -190,7 +192,10 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 				}
 			}
 		}
-		unknown = unknown || stage.Required && outcome == asynccontrol.NeedsAttention
+		if stage.Required && outcome != asynccontrol.Succeeded && reason != asynccontrol.PredecessorFailed &&
+			(failureCode == "" || failureCode == "ai.build."+asynccontrol.NoResult) {
+			failureCode = buildFailureCode(reason, outcome)
+		}
 	}
 	state := "pending"
 	progress := 0
@@ -201,12 +206,13 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 	if done == len(stages) && done > 0 {
 		state, progress = "succeeded", 100
 		switch {
-		case unknown:
-			state, errorCode = asynccontrol.NeedsAttention, "ai.build.needs_attention"
 		case success < len(targets) && success > 0:
-			state, errorCode = "partial_success", "ai.reprocess_failed"
+			state, errorCode = "partial_success", failureCode
 		case success < len(targets):
-			state, errorCode = "failed", "ai.reprocess_failed"
+			state, errorCode = "failed", failureCode
+		}
+		if state != "succeeded" && failureCode == "" {
+			errorCode = "ai.reprocess_failed"
 		}
 	}
 	return tx.Model(j).Updates(map[string]any{"status": state, "progress": progress, "error_code": errorCode,
@@ -228,7 +234,17 @@ func MaintainTaskPlans(ctx context.Context, db *gorm.DB, control *asynccontrol.S
 		position.LastXID, position.LastSeq, retention.Milliseconds(), limit).Error
 }
 
-func markInterruptedCapability(tx *gorm.DB, in aiprotocol.Input, stage jobStage, outcome string) error {
+func buildFailureCode(reason, outcome string) string {
+	if reason == "" {
+		reason = outcome
+	}
+	if strings.HasPrefix(reason, "ai.") {
+		return reason
+	}
+	return "ai.build." + reason
+}
+
+func markInterruptedCapability(tx *gorm.DB, in aiprotocol.Input, stage jobStage, errorCode string) error {
 	cap := stage.Target
 	if cap == "vectors" {
 		cap = "vector"
@@ -237,5 +253,5 @@ func markInterruptedCapability(tx *gorm.DB, in aiprotocol.Input, stage jobStage,
 	// compatible publication even when this plan is skipped or unknown.
 	return tx.Table("ai_capability_status").Where("object_id=? AND content_generation=? AND capability=? AND source_task_id=? AND latest_build_state='pending'",
 		in.Intent.ObjectID, in.Intent.ContentGeneration, cap, stage.TaskID).
-		Updates(map[string]any{"latest_build_state": "failed", "error_code": "ai.build." + outcome, "observed_at": gorm.Expr("clock_timestamp()")}).Error
+		Updates(map[string]any{"latest_build_state": "failed", "error_code": errorCode, "observed_at": gorm.Expr("clock_timestamp()")}).Error
 }

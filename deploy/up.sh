@@ -59,11 +59,11 @@ if [[ ${AI_ENABLED:-true} == true && ${AI_EMBEDDING_DIMENSION:-1024} != 1024 ]];
   echo 'AI_EMBEDDING_DIMENSION must match vector(1024).' >&2; exit 1
 fi
 profiles=(--profile app --profile client-cache)
-services=(postgres async-postgres redis rabbitmq minio minio-init migrate migrate-control async-reader-init api web async-control upload-worker object-worker media-worker gc-worker cache-worker)
+services=(postgres async-postgres redis rabbitmq minio minio-init migrate migrate-control async-reader-init cache-control-init api web async-control upload-worker object-worker media-worker gc-worker cache-worker)
 targets=(migrate api async-control upload-worker object-worker media-worker gc-worker cache-worker web)
 if [[ ${AI_ENABLED:-true} == true ]]; then
   targets+=(core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector)
-  profiles+=(--profile ai-split); services+=(ai-postgres migrate-ai ai-role-init core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker)
+  profiles+=(--profile ai-split); services+=(ai-postgres ai-cache-worker migrate-ai ai-role-init core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker)
   if [[ "$search_indexer" == true || ${SEARCH_INDEX_ENABLED:-false} == true || "$search_backends" == true ]]; then
     if [[ -n ${SEARCH_ES_ENDPOINT:-} || "$search_backends" == true ]]; then services+=(ai-text-projector); fi
     if [[ -n ${SEARCH_QDRANT_ENDPOINT:-} || "$search_backends" == true ]]; then services+=(ai-vector-projector); fi
@@ -86,7 +86,7 @@ compose=(docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml")
 "${compose[@]}" "${profiles[@]}" config --quiet
 if [[ "$build" == true ]]; then "$deploy_dir/build.sh" "${targets[@]}"; fi
 # Stop application writers before running the schema migrations.
-"${compose[@]}" --profile app --profile client-cache --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop cache-worker api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-command core-rpc-worker ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
+"${compose[@]}" --profile app --profile client-cache --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop cache-worker ai-cache-worker api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-command core-rpc-worker ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
 # Removed services may still exist as preserved containers from an old Compose
 # definition. Stop exactly this project's retired writers by their labels.
 coord_project=$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
@@ -94,10 +94,11 @@ for coord_role in committer ai-committer; do
   mapfile -t coord_containers < <(docker ps -q --filter "label=com.docker.compose.project=$coord_project" --filter "label=com.docker.compose.service=$coord_role")
   if ((${#coord_containers[@]})); then docker stop "${coord_containers[@]}"; fi
 done
-COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1} "${compose[@]}" "${profiles[@]}" up -d --no-build migrate migrate-control async-reader-init
-yunpan_wait_one_shots compose migrate migrate-control async-reader-init
+compose+=("${profiles[@]}")
+COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1} "${compose[@]}" up -d --no-build migrate migrate-control async-reader-init cache-control-init
+yunpan_wait_one_shots compose migrate migrate-control async-reader-init cache-control-init
 if [[ ${AI_ENABLED:-true} == true ]]; then
-  "${compose[@]}" "${profiles[@]}" up -d --no-build migrate-ai ai-role-init
+  "${compose[@]}" up -d --no-build migrate-ai ai-role-init
   yunpan_wait_one_shots compose migrate-ai ai-role-init
 fi
 scale=()
@@ -106,5 +107,5 @@ if [[ -n "$aisvc_replicas" ]]; then
   scale+=(--scale "ai-query=$aisvc_replicas")
 fi
 [[ -z "$parser_replicas" ]] || scale+=(--scale "parser-svc=$parser_replicas")
-COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1} "${compose[@]}" "${profiles[@]}" up -d --no-build --wait --wait-timeout 240 "${scale[@]}" "${services[@]}"
+COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1} "${compose[@]}" up -d --no-build --wait --wait-timeout 240 "${scale[@]}" "${services[@]}"
 echo "BX YunPan is ready: http://${APP_BIND_IP:-127.0.0.1}:${WEB_PORT:-3000}"

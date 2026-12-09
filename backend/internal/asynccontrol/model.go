@@ -26,28 +26,37 @@ var (
 )
 
 const (
-	Pending        = "pending"
-	Done           = "done"
-	Stopped        = "stopped"
-	Ready          = "ready"
-	Dispatched     = "dispatched"
-	Running        = "running"
-	RetryWait      = "retry_wait"
-	Computed       = "computed"
-	Succeeded      = "succeeded"
-	Superseded     = "superseded"
-	Rejected       = "rejected"
-	Exhausted      = "exhausted"
-	Converging     = "convergence_pending"
-	Failed         = "failed"
-	Quarantined    = "quarantined"
-	NeedsAttention = "needs_attention"
-	CoreRetireTask = "core.rpc.ai.retire"
+	Pending                    = "pending"
+	Done                       = "done"
+	Stopped                    = "stopped"
+	Ready                      = "ready"
+	Dispatched                 = "dispatched"
+	Running                    = "running"
+	RetryWait                  = "retry_wait"
+	Computed                   = "computed"
+	Succeeded                  = "succeeded"
+	Superseded                 = "superseded"
+	Rejected                   = "rejected"
+	Exhausted                  = "exhausted"
+	Converging                 = "convergence_pending"
+	Failed                     = "failed"
+	Quarantined                = "quarantined"
+	NeedsAttention             = "needs_attention"
+	NoResult                   = "no_result"
+	DeadlineExceeded           = "deadline_exceeded"
+	ExecutionAttemptsExhausted = "execution_attempts_exhausted"
+	DispatchAttemptsExhausted  = "dispatch_attempts_exhausted"
+	PermanentFailure           = "permanent_failure"
+	PredecessorFailed          = "predecessor_failed"
+	CoreRetireTask             = "core.rpc.ai.retire"
+	CoreCacheQueue             = "core-cache"
+	AICacheQueue               = "ai-cache"
 )
 
 func Terminal(state string) bool {
 	switch state {
-	case Done, Stopped, Succeeded, Superseded, Rejected, Failed, Quarantined, NeedsAttention:
+	case Done, Stopped, Succeeded, Superseded, Rejected, Failed, Quarantined, NeedsAttention,
+		NoResult, DeadlineExceeded, ExecutionAttemptsExhausted, DispatchAttemptsExhausted, PermanentFailure:
 		return true
 	}
 	return false
@@ -60,7 +69,6 @@ type Definition struct {
 	EffectTarget      string
 	Converge          bool
 	CanDefer          bool
-	Isolate           bool
 	Priority          int
 }
 
@@ -78,12 +86,9 @@ func CoreRegistry() Registry {
 	}
 	add("upload.verify", "object", 30*time.Minute, 0, true)
 	add(CoreRetireTask, "core-rpc", 10*time.Second, 1, false)
-	retire := r[CoreRetireTask]
-	retire.Isolate = true
-	r[CoreRetireTask] = retire
 	add("thumbnail", "media", 5*time.Minute, 2, false)
-	add("cache.version.publish", "cache", time.Minute, 1, false)
-	r["cache.ai.version.publish"] = Definition{Kind: "cache.ai.version.publish", Queue: "cache", Timeout: time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectAI, Priority: 1}
+	add("cache.version.publish", CoreCacheQueue, time.Minute, 1, false)
+	r["cache.ai.version.publish"] = Definition{Kind: "cache.ai.version.publish", Queue: AICacheQueue, Timeout: time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectAI, Priority: 1}
 	for _, kind := range []string{"multipart.abort", "multipart.sweep", "staging.delete", "object.delete", "variant.delete", "output.delete"} {
 		add(kind, "gc", 10*time.Minute, 2, false)
 	}
@@ -107,10 +112,12 @@ type Task struct {
 	DispatchNotBefore                                                                                        time.Time
 	PublishToken                                                                                             *uuid.UUID `gorm:"type:uuid"`
 	PublishLeaseUntil, PublishConfirmedAt                                                                    *time.Time
+	ReroutePending                                                                                           bool
 	ReceiptCheckClaimed                                                                                      bool
 	ReceiptCheckDeadline                                                                                     *time.Time
 	ProtocolVersion                                                                                          int
 	Outcome, Phase                                                                                           string
+	FailureReason                                                                                            string
 	CommitAttempts, MaxCommitAttempts                                                                        int
 	DeliveryToken                                                                                            *uuid.UUID `gorm:"-"`
 	ID                                                                                                       uuid.UUID  `gorm:"type:uuid;primaryKey"`

@@ -7,6 +7,21 @@ import (
 	"time"
 )
 
+func TestAICacheWorkerUsesDedicatedDatabaseRoles(t *testing.T) {
+	t.Setenv("ASYNC_CONTROL_DSN", "postgres://fixture/control")
+	t.Setenv("AI_CACHE_SOURCE_DSN", "postgres://reader/ai")
+	t.Setenv("AI_CACHE_RECEIPT_DSN", "postgres://writer/ai")
+	t.Setenv("AI_COMMIT_DSN", "")
+	t.Setenv("CORE_INTERNAL_SERVICE_TOKEN", "")
+	if _, err := LoadForRole("ai-cache-worker"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AI_CACHE_RECEIPT_DSN", "")
+	if _, err := LoadForRole("ai-cache-worker"); err == nil {
+		t.Fatal("missing AI cache receipt DSN accepted")
+	}
+}
+
 // A09/E06: all 16 flag configurations and minimal role requirements. These are
 // configuration contracts; runtime route coverage is recorded separately.
 func TestCapabilityFlagMatrixAndRoleModelRequirements(t *testing.T) {

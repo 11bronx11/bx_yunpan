@@ -212,7 +212,7 @@ func TestDirectFinalReceiptCheckIsReadOnlyAndClaimedOnce(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.DB.First(&current, "id=?", task.ID)
-	if current.State != Stopped || current.Outcome != NeedsAttention {
+	if current.State != Stopped || current.Outcome != ExecutionAttemptsExhausted {
 		t.Fatal("final crash was retried", current.State)
 	}
 }

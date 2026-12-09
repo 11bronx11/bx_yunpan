@@ -163,8 +163,14 @@ func TestDirectRecoveryCategoriesPreserveStateMachine(t *testing.T) {
 			if got.State != wantState || got.Phase != wantPhase || got.DispatchGeneration != wantGeneration {
 				t.Fatalf("unexpected recovery: state=%s phase=%s dispatch_generation=%d", got.State, got.Phase, got.DispatchGeneration)
 			}
-			if wantState == Stopped && got.Outcome != NeedsAttention {
-				t.Fatal("unknown effect was reported as a definite failure")
+			if wantState == Stopped {
+				wantOutcome := NoResult
+				if name == "publish-expired" {
+					wantOutcome = DispatchAttemptsExhausted
+				}
+				if got.Outcome != wantOutcome || got.FailureReason != wantOutcome {
+					t.Fatal("unexpected reason for stopping", got.Outcome, got.FailureReason)
+				}
 			}
 		})
 	}
@@ -401,4 +407,46 @@ func TestSchedulerStandbyTakesOver(t *testing.T) {
 		}
 		return true
 	})
+}
+
+func TestCacheQueueMigrationRetainsLastConfirmedDispatch(t *testing.T) {
+	ctx := context.Background()
+	s := testStoreForProtocol(t, 3)
+	down, err := os.ReadFile("../../control-migrations/000006_cache_queues.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile("../../control-migrations/000006_cache_queues.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSpec := spec("cache-queue-migration")
+	taskSpec.Kind = "cache.version.publish"
+	task, err := s.Ensure(ctx, taskSpec, "cache-migration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec(string(down)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec("UPDATE tasks SET dispatch_state='confirmed',dispatches=max_dispatches WHERE id=?", task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec(string(up)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	moved, ok, err := s.Reserve(ctx, CoreCacheQueue)
+	if err != nil || !ok || moved.ID != task.ID || !moved.Deadline.Equal(task.Deadline) ||
+		moved.DispatchGeneration <= task.DispatchGeneration || moved.Dispatches != task.MaxDispatches || moved.Attempts != task.Attempts {
+		t.Fatal("cache queue migration lost identity, deadline or budget", moved, ok, err)
+	}
+	if _, ok, err := s.Claim(ctx, task.Notice()); err != nil || ok {
+		t.Fatal("stale notice remained claimable", ok, err)
+	}
+	if _, ok, err := s.Claim(ctx, moved.Notice()); err != nil || !ok {
+		t.Fatal("moved notice was not claimable", ok, err)
+	}
 }

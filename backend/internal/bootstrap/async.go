@@ -77,10 +77,10 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 	defer closeMonitor()
 	switch role {
 	case "async-control":
-		planner := &asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion, Read: deps.Read,
+		planner := &asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion,
 			Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety}
 		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", PlanDomain: asynccontrol.EffectCore,
-			Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: planner.Plan}
+			ReadTaskContext: true, Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: planner.PlanOutbox}
 		return runAsyncGroup(ctx,
 			func(c context.Context) error { return runAICacheRelay(c, cfg, s, logger) },
 			func(c context.Context) error { return runAITaskRelay(c, cfg, s, logger) },
@@ -114,8 +114,8 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 		return s.RunDirectWorker(ctx, broker, "core-rpc", cfg.Async.Concurrency, worker, func(err error) bool {
 			return errors.Is(err, asynccontrol.ErrInvalid) || errors.Is(err, asynccontrol.ErrConflict)
 		}, logger)
-	case "cache-worker":
-		return runCacheWorker(ctx, cfg, deps, s, broker, logger)
+	case "cache-worker", "ai-cache-worker":
+		return runCacheWorker(ctx, cfg, deps, s, broker, logger, role)
 	case "upload-worker", "object-worker", "media-worker", "gc-worker":
 		storage, err := minio.New(cfg.Storage.Endpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.Storage.AccessKey, cfg.Storage.SecretKey, ""), Secure: cfg.Storage.Secure, Region: cfg.Storage.Region})
 		if err != nil {
@@ -175,10 +175,10 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 				return live.Err()
 			}, logger)
 		}, func(c context.Context) error {
-			return s.RunModule(c, "expiry-scan", cfg.App.InstanceID, func(live context.Context, token uuid.UUID) error {
+			return s.RunModule(c, "expiry-scan", cfg.App.InstanceID, func(live context.Context, _ uuid.UUID) error {
 				for live.Err() == nil {
 					bounded, cancel := context.WithTimeout(live, 5*time.Second)
-					err := asyncjobs.ScanExpiry(bounded, s, deps.Read, token, cfg.Async.ScanBatch)
+					err := asyncjobs.ScanExpiry(bounded, deps.Business, cfg.Async.ScanBatch)
 					cancel()
 					if err != nil {
 						return err

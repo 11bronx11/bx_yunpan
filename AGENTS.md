@@ -42,7 +42,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-初始迁移分为业务库 `backend/migrations`（1–8）、控制库 `backend/control-migrations`（1–4）和 AI 库 `backend/ai-migrations`（1–6）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
+初始迁移分为业务库 `backend/migrations`（1–9）、控制库 `backend/control-migrations`（1–6）和 AI 库 `backend/ai-migrations`（1–6）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version
@@ -91,7 +91,7 @@ python3 -m unittest parser_worker.test_parsers -v
 ./deploy/local-frontend.sh        # :3000
 ```
 
-`local-run.sh` 和 `local-frontend.sh` 从 `deploy/.env` 派生宿主机地址，包括 RabbitMQ、业务只读 PG 和控制 PG；不要另外维护配置。默认宿主机 metrics 端口由角色分配为 18083–18102，可用调用环境中的 `WORKER_METRICS_ADDR` 覆盖。`worker` 只是 `async-control` 的兼容别名，不再启动计算角色。
+`local-run.sh` 和 `local-frontend.sh` 从 `deploy/.env` 派生宿主机地址，包括 RabbitMQ、业务只读 PG 和控制 PG；不要另外维护配置。默认宿主机 metrics 端口由角色分配为 18083–18103，可用调用环境中的 `WORKER_METRICS_ADDR` 覆盖。`worker` 只是 `async-control` 的兼容别名，不再启动计算角色。
 
 ## 架构
 
@@ -99,20 +99,20 @@ python3 -m unittest parser_worker.test_parsers -v
 
 `backend/` 是一个 Go module。`cmd/*` 的入口装配在 `internal/bootstrap`。业务 PG 是唯一业务事实源；独立控制 PG 是唯一任务执行权威。MinIO 保存字节；Redis、Elasticsearch、Qdrant 是可重建的加速层。控制库可以位于独立 PG 实例，测试使用同一实例的两个数据库不等于实例资源隔离。
 
-核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。核心部署同时启动 `cache-worker`，AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。启用 AI 时启动 `core-internal`、`core-rpc-worker`、`ai-command`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
+核心默认进程是 `api`、`async-control`、`upload-worker`、`object-worker`、`media-worker`、`gc-worker`。核心部署启动 `cache-worker` 消费 Core 缓存队列，启用 AI 时另启 `ai-cache-worker` 消费 AI 缓存队列。两个角色各持本域 PG 和对应控制队列权限，共用缓存 Redis。AI 缓存事件由 async-control 使用独立 `ai-cache-primary` 位点接管。`--distributed-workers` 现为默认形态的兼容参数。启用 AI 时启动 `core-internal`、`core-rpc-worker`、`ai-command`、`ai-query`、`ai-content-worker`、`ai-embedding-worker`、`ai-summary-worker` 和 parser，`--ai-split` 是兼容参数；ES/QD projector 分开启动。旧 `worker` / `outbox-relay` 命令只映射控制角色，`maintenance-worker` 只映射 GC；不要与对应新角色一起启动。
 
-核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control/管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 命令和查询访问 AI PG，AI worker 和 projector 另使用控制 PG 和 RabbitMQ 执行任务。AI 通过 core RPC 获取权限、对象和短期授权。query 仅读发布视图。AI 命令、worker 和 projector 使用 `AI_COMMIT_DSN` 提交作业、staging 或发布结果。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
+核心 worker 通过 `dependencies.OpenAsync` 取得控制池、保留控制池、业务只读池及独立业务写池；async-control 只持 Core 和 AI 的 Outbox 读取账号。管理角色仍无业务写池。业务只读角色必须无写权限。API 不打开控制 PG 或 broker；其配置校验和 HTTP readiness 不要求二者健康。AI 命令和查询访问 AI PG，AI worker 和 projector 另使用控制 PG 和 RabbitMQ 执行任务。AI 通过 core RPC 获取权限、对象和短期授权。query 仅读发布视图。AI 命令、worker 和 projector 使用 `AI_COMMIT_DSN` 提交作业、staging 或发布结果。`AI_COMPUTE_DSN` 只保留历史兼容账号；两个 committer 入口明确拒绝启动。
 
 ### 异步链路与修改入口
 
 Core 和 AI 在本库发布 `task.plan.v1`，Relay 按可信来源校验任务域。`asynccontrol/chains.go` 负责一次接收整链、依赖和等待节点。控制 PG 确认成功后放行已登记后继。AI worker 从本库回执解析前置版本，AI PG 汇总用户作业。
 
 1. `outbox.AddTyped` 在事实事务内写 `outbox_events`。`asynccontrol.Relay` 用同语句快照的 `xmin` 和 `(event_xid, seq)` 索引读取。inbox、任务、来源及读取位点在控制库同事务接管。
-2. 任务契约和预算在 `asynccontrol/model.go`，核心订阅在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`，共享载荷在 `asyncprotocol`。新增类型还要同步领域提交函数。
+2. 任务契约和预算在 `asynccontrol/model.go`，在线核心订阅只用 Outbox 内容及源事务写入的任务上下文。旧导入的业务表查询和在线规划均在 `asyncjobs/planner.go`，计算在 `asyncjobs/compute.go`，共享载荷在 `asyncprotocol`。新增类型还要同步领域提交函数。
 3. 控制库在 `tasks` 内保存投递状态、计算预算、总期限和执行租约。调度器共用 `scheduler` 主租约并分开运行投递和恢复。MQ 的工作通知使用 `bx.async.v3.work.<queue>`，发到 worker 的并发和 prefetch 按消费者限制。
 4. worker 领取后查稳定领域回执。查不到时计算并提交领域事务。查到回执或首次提交之后，调用 `Store.Complete` 登记结论，控制库放行已登记的后继，再 ACK。最后一次只读恢复无法确认提交时停止为 `needs_attention`。
 5. 核心提交入口在 upload/objectstore/media 的 `async_commit.go` 或 `async.go`。AI 在本地事务发布类型化计算值和回执。事务内的对象存储和外部搜索请求由 worker 在领域事务外执行。
-6. gc-worker 的命令消费者负责核心命令，后台循环提供上传到期扫描和业务 outbox 留存。业务 `storage_operations` 保存意图与提交结论。控制库维护限制历史明细体量，保留终态屏障和预算。
+6. gc-worker 的命令消费者负责核心命令，后台循环提供上传到期补发和业务 Outbox 留存。到期补发和正常创建共用同一个本地 Outbox 入口。业务 `storage_operations` 保存意图与提交结论。控制库维护限制历史明细体量，保留终态屏障和预算。
 7. `async-admin inspect` 定位任务。`redo` 校验当前前提并创建留痕子任务。领域回执与已有停止结论持续保留。
 
 ### 上传与对象模型

@@ -123,9 +123,9 @@ func (s *Store) ensureTask(tx *gorm.DB, spec Spec, source string, chain *uuid.UU
 		}
 	}
 	create := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "semantic_key"}}, DoNothing: true})
-	var omit []string
+	omit := []string{"FailureReason", "ReroutePending"}
 	if t.ProtocolVersion == 3 {
-		omit = []string{"ProtocolVersion", "LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends"}
+		omit = append(omit, "ProtocolVersion", "LayoutVersion", "Shard", "Priority", "CommitAttempts", "MaxCommitAttempts", "CommitDeadline", "ResultID", "Recoveries", "MaxRecoveries", "ResultSends", "MaxResultSends")
 	}
 	if chain == nil {
 		omit = append(omit, "ChainID")
@@ -301,7 +301,9 @@ func (s *Store) RedoPlanned(ctx context.Context, id uuid.UUID, reason string, pl
 		if q.RowsAffected > 0 {
 			return nil
 		}
-		if old.State != Stopped && !(s.Registry[old.Kind].Isolate && old.State == Done && old.Outcome == Skipped) &&
+		skipped := old.State == Done && old.Outcome == Skipped &&
+			(old.FailureReason == DeadlineExceeded || old.FailureReason == DispatchAttemptsExhausted || old.Kind == CoreRetireTask && old.FailureReason == "")
+		if old.State != Stopped && !skipped &&
 			old.State != Failed && old.State != Rejected && old.State != Quarantined && old.State != NeedsAttention {
 			return ErrInvalid
 		}
@@ -318,7 +320,7 @@ func (s *Store) RedoPlanned(ctx context.Context, id uuid.UUID, reason string, pl
 		if err != nil {
 			return err
 		}
-		if old.ChainID != nil || s.Registry[old.Kind].Isolate {
+		if old.IsDirect() {
 			return nil
 		}
 		return tx.Model(&Task{}).Where("id=?", id).Updates(map[string]any{"state": Stopped, "outcome": Quarantined, "last_error": "explicit redo: " + next.ID.String() + "; " + reason}).Error

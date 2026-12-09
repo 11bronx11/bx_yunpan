@@ -20,6 +20,7 @@ type Completion struct {
 	InputDigest     string          `json:"input_digest"`
 	ContractVersion int             `json:"contract_version"`
 	Outcome         string          `json:"outcome"`
+	ErrorCode       string          `json:"error_code,omitempty"`
 	Refs            json.RawMessage `json:"refs"`
 }
 
@@ -77,11 +78,11 @@ func (s *Store) claimDirect(ctx context.Context, n Notice, queue ...string) (t T
 		}
 		if t.Phase == "reconcile" {
 			if t.ReceiptCheckClaimed || t.ReceiptCheckDeadline == nil || !now.Before(*t.ReceiptCheckDeadline) {
-				return s.stopDirect(tx, &t, "receipt check exhausted", now)
+				return s.stopDirect(tx, &t, NoResult, "receipt check exhausted", now)
 			}
 			t.ReceiptCheckClaimed = true
-		} else if !now.Before(t.Deadline) || t.Attempts >= t.MaxAttempts {
-			return s.reconcileDirect(tx, &t, now, "execution budget exhausted")
+		} else if reason := executionFailure(t, now); reason != "" {
+			return s.reconcileDirect(tx, &t, reason, t.LastError, now)
 		} else {
 			t.Attempts++
 			t.Generation++
@@ -113,7 +114,7 @@ func (s *Store) reserveDirect(ctx context.Context, queue string, leader ...uuid.
 			return err
 		}
 		q := tx.Raw(`SELECT * FROM tasks WHERE state='pending' AND queue=?
- AND dispatch_not_before<=statement_timestamp() AND dispatches<max_dispatches
+ AND dispatch_not_before<=statement_timestamp() AND (dispatches<max_dispatches OR reroute_pending)
  AND ((phase='execute' AND deadline>statement_timestamp() AND attempts<max_attempts)
  OR (phase='reconcile' AND receipt_check_deadline>statement_timestamp() AND NOT receipt_check_claimed))
  AND (dispatch_state='pending' OR (dispatch_state='publishing' AND publish_lease_until<=statement_timestamp()))
@@ -126,8 +127,10 @@ func (s *Store) reserveDirect(ctx context.Context, queue string, leader ...uuid.
 		}
 		token := uuid.New()
 		t.DeliveryToken = &token
-		t.Dispatches++
-		if e := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{"dispatches": t.Dispatches, "dispatch_state": "publishing", "publish_token": token, "publish_lease_until": gorm.Expr("clock_timestamp()+(?*interval '1 millisecond')", s.Lease.Milliseconds()), "updated_at": gorm.Expr("clock_timestamp()")}).Error; e != nil {
+		if !t.ReroutePending {
+			t.Dispatches++
+		}
+		if e := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{"dispatches": t.Dispatches, "reroute_pending": false, "dispatch_state": "publishing", "publish_token": token, "publish_lease_until": gorm.Expr("clock_timestamp()+(?*interval '1 millisecond')", s.Lease.Milliseconds()), "updated_at": gorm.Expr("clock_timestamp()")}).Error; e != nil {
 			return e
 		}
 		ok = true
@@ -146,8 +149,9 @@ func (s *Store) publishedDirect(ctx context.Context, t Task, cause error) error 
 	}
 	return s.DB.WithContext(ctx).Exec(`UPDATE tasks SET dispatch_state=?,publish_token=NULL,publish_lease_until=NULL,
  publish_confirmed_at=CASE WHEN ?='confirmed' THEN clock_timestamp() ELSE publish_confirmed_at END,
+ last_error=CASE WHEN ?='pending' AND phase='execute' THEN ? ELSE last_error END,
  dispatch_not_before=clock_timestamp()+(?*interval '1 millisecond'),updated_at=clock_timestamp()
- WHERE id=? AND dispatch_generation=? AND publish_token=? AND dispatch_state='publishing'`, state, state, Backoff(t.Dispatches, s.RetryBase, s.RetryCap, 0).Milliseconds(), t.ID, t.DispatchGeneration, *t.DeliveryToken).Error
+ WHERE id=? AND dispatch_generation=? AND publish_token=? AND dispatch_state='publishing'`, state, state, state, errorText(cause), Backoff(t.Dispatches, s.RetryBase, s.RetryCap, 0).Milliseconds(), t.ID, t.DispatchGeneration, *t.DeliveryToken).Error
 }
 
 func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) {
@@ -215,18 +219,17 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 				return e
 			}
 		}
-		if e := tx.Model(&Task{}).Where("id=?", cur.ID).Updates(map[string]any{"state": Done, "outcome": c.Outcome, "token": nil, "lease_until": nil, "stopped_at": now, "updated_at": now, "version": gorm.Expr("version+1")}).Error; e != nil {
+		reason := c.ErrorCode
+		if c.Outcome == Succeeded {
+			reason = ""
+		} else if reason == "" {
+			reason = c.Outcome
+		}
+		if e := tx.Model(&Task{}).Where("id=?", cur.ID).Updates(map[string]any{"state": Done, "outcome": c.Outcome, "failure_reason": reason, "token": nil, "lease_until": nil, "stopped_at": now, "updated_at": now, "version": gorm.Expr("version+1")}).Error; e != nil {
 			return e
 		}
-		cur.State = Done
-		cur.Outcome = c.Outcome
-		if cur.ChainID != nil {
-			return finishPlanTask(tx, cur, now)
-		}
-		if s.AfterTerminal != nil {
-			return s.AfterTerminal(tx, s, cur, c.Outcome)
-		}
-		return nil
+		cur.State, cur.Outcome, cur.FailureReason = Done, c.Outcome, reason
+		return s.finishDirect(tx, cur, "", now)
 	})
 }
 
@@ -253,66 +256,90 @@ func (s *Store) abandonDirect(tx *gorm.DB, t Task) error {
 	return nil
 }
 
-func (s *Store) reconcileDirect(tx *gorm.DB, t *Task, now time.Time, reason string) error {
-	if (t.ChainID != nil || s.Registry[t.Kind].Isolate) && t.Generation == 0 {
-		return s.skipUnusedDirect(tx, t, reason, now)
+func executionFailure(t Task, now time.Time) string {
+	switch {
+	case t.Attempts >= t.MaxAttempts:
+		return ExecutionAttemptsExhausted
+	case !now.Before(t.Deadline):
+		return DeadlineExceeded
 	}
-	if t.Phase == "reconcile" || t.ReceiptCheckClaimed || t.Dispatches >= t.MaxDispatches {
-		return s.stopDirect(tx, t, reason, now)
+	return ""
+}
+
+func (s *Store) reconcileDirect(tx *gorm.DB, t *Task, reason, message string, now time.Time) error {
+	if (t.ChainID != nil && t.Generation == 0) || t.ReceiptCheckClaimed || t.Dispatches >= t.MaxDispatches {
+		return s.stopDirect(tx, t, reason, message, now)
 	}
 	t.Phase = "reconcile"
 	deadline := now.Add(s.Lease)
 	t.ReceiptCheckDeadline = &deadline
-	if e := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{"phase": "reconcile", "receipt_check_deadline": deadline}).Error; e != nil {
+	if e := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{
+		"phase": "reconcile", "receipt_check_deadline": deadline, "failure_reason": reason,
+	}).Error; e != nil {
 		return e
 	}
-	return s.retry(tx, t, now, reason)
+	return s.retry(tx, t, now, message)
 }
 
-func (s *Store) skipUnusedDirect(tx *gorm.DB, t *Task, reason string, now time.Time) error {
-	if err := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{
-		"state": Done, "outcome": Skipped, "dispatch_state": Stopped, "last_error": reason,
-		"stopped_at": now, "updated_at": now, "publish_token": nil, "publish_lease_until": nil,
-		"version": gorm.Expr("version+1"),
-	}).Error; err != nil {
-		return err
-	}
-	t.State, t.Outcome = Done, Skipped
-	if s.Registry[t.Kind].Isolate {
-		if err := s.quarantine(tx, "rpc-task:"+t.ID.String(), &t.ID, reason, nil); err != nil {
-			return err
-		}
-	}
-	if t.ChainID != nil {
-		return finishPlanTask(tx, *t, now)
-	}
-	return nil
-}
-
-// Unknown domain state never triggers destructive compensation or fake failure.
-func (s *Store) stopDirect(tx *gorm.DB, t *Task, reason string, now time.Time) error {
+func (s *Store) stopDirect(tx *gorm.DB, t *Task, reason, message string, now time.Time) error {
 	if Terminal(t.State) {
 		return nil
 	}
-	if t.ChainID != nil && t.Generation == 0 {
-		return s.skipUnusedDirect(tx, t, reason, now)
+	if t.FailureReason != "" {
+		reason = t.FailureReason
+	} else if reason == NoResult {
+		if known := executionFailure(*t, now); known != "" {
+			reason = known
+		}
 	}
-	if err := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{"state": Stopped, "outcome": NeedsAttention, "last_error": reason, "token": nil, "lease_until": nil, "publish_token": nil, "publish_lease_until": nil, "dispatch_state": "stopped", "stopped_at": now, "updated_at": now, "version": gorm.Expr("version+1")}).Error; err != nil {
+	state, outcome := Stopped, reason
+	if !Terminal(outcome) {
+		outcome = PermanentFailure
+	}
+	if t.ChainID != nil && t.Generation == 0 {
+		state, outcome = Done, Skipped
+	}
+	lastError := message
+	if t.Phase == "reconcile" && t.LastError != "" {
+		lastError = t.LastError
+	}
+	if err := tx.Model(&Task{}).Where("id=?", t.ID).Updates(map[string]any{
+		"state": state, "outcome": outcome, "failure_reason": reason, "last_error": lastError,
+		"token": nil, "lease_until": nil, "publish_token": nil, "publish_lease_until": nil,
+		"dispatch_state": Stopped, "stopped_at": now, "updated_at": now, "version": gorm.Expr("version+1"),
+	}).Error; err != nil {
 		return err
 	}
-	t.State, t.Outcome = Stopped, NeedsAttention
-	if s.Registry[t.Kind].Isolate {
-		if err := s.quarantine(tx, "rpc-task:"+t.ID.String(), &t.ID, reason, nil); err != nil {
+	t.State, t.Outcome, t.FailureReason = state, outcome, reason
+	return s.finishDirect(tx, *t, message, now)
+}
+
+func (s *Store) finishDirect(tx *gorm.DB, t Task, message string, now time.Time) error {
+	if t.Outcome != Succeeded {
+		if err := s.quarantineTask(tx, t, message); err != nil {
 			return err
 		}
 	}
 	if t.ChainID != nil {
-		return finishPlanTask(tx, *t, now)
+		return finishPlanTask(tx, t, now)
 	}
 	if s.AfterTerminal != nil {
-		return s.AfterTerminal(tx, s, *t, NeedsAttention)
+		return s.AfterTerminal(tx, s, t, t.Outcome)
 	}
 	return nil
+}
+
+func (s *Store) quarantineTask(tx *gorm.DB, t Task, message string) error {
+	details, err := json.Marshal(map[string]any{
+		"kind": t.Kind, "chain_id": t.ChainID, "phase": t.Phase, "outcome": t.Outcome,
+		"attempts": t.Attempts, "max_attempts": t.MaxAttempts,
+		"dispatches": t.Dispatches, "max_dispatches": t.MaxDispatches,
+		"previous_error": t.LastError, "error": message,
+	})
+	if err != nil {
+		return err
+	}
+	return s.quarantine(tx, "task:"+t.ID.String(), &t.ID, t.FailureReason, details)
 }
 
 func (s *Store) failDirect(ctx context.Context, t Task, cause error, permanent bool) error {
@@ -332,13 +359,30 @@ func (s *Store) failDirect(ctx context.Context, t Task, cause error, permanent b
 		if e := s.abandonDirect(tx, cur); e != nil {
 			return e
 		}
-		if permanent || cur.Attempts >= cur.MaxAttempts || !now.Before(cur.Deadline) || cur.Phase == "reconcile" {
-			return s.reconcileDirect(tx, &cur, now, cause.Error())
+		message := errorText(cause)
+		if cur.Phase == "reconcile" {
+			return s.stopDirect(tx, &cur, NoResult, message, now)
+		}
+		if permanent {
+			reason := PermanentFailure
+			var classified interface{ FailureCode() string }
+			switch {
+			case errors.As(cause, &classified) && classified.FailureCode() != "":
+				reason = classified.FailureCode()
+			case errors.Is(cause, ErrInvalid):
+				reason = "invalid_contract"
+			case errors.Is(cause, ErrConflict):
+				reason = "input_conflict"
+			}
+			return s.reconcileDirect(tx, &cur, reason, message, now)
+		}
+		if reason := executionFailure(cur, now); reason != "" {
+			return s.reconcileDirect(tx, &cur, reason, message, now)
 		}
 		if cur.Dispatches >= cur.MaxDispatches {
-			return s.stopDirect(tx, &cur, "publication budget exhausted", now)
+			return s.stopDirect(tx, &cur, DispatchAttemptsExhausted, message, now)
 		}
-		return s.retry(tx, &cur, now.Add(Backoff(cur.Attempts, s.RetryBase, s.RetryCap, rand.Float64()*2-1)), cause.Error())
+		return s.retry(tx, &cur, now.Add(Backoff(cur.Attempts, s.RetryBase, s.RetryCap, rand.Float64()*2-1)), message)
 	})
 }
 
@@ -361,7 +405,7 @@ func (s *Store) recoverDirect(ctx context.Context, limit int, leader ...uuid.UUI
 		{`state='pending' AND phase='reconcile' AND
  (receipt_check_deadline<=statement_timestamp() OR receipt_check_deadline IS NULL OR receipt_check_claimed)`, "receipt_check_deadline,id"},
 		{`state='pending' AND ((phase='execute' AND attempts>=max_attempts)
- OR (dispatch_state IN ('pending','publishing') AND dispatches>=max_dispatches))
+ OR (dispatch_state IN ('pending','publishing') AND dispatches>=max_dispatches AND NOT reroute_pending))
  AND ((phase='execute' AND attempts>=max_attempts) OR publish_lease_until IS NULL OR publish_lease_until<=statement_timestamp())`, "id"},
 	}
 	start := int((s.recoveryTurn.Add(1) - 1) % uint64(len(groups)))
@@ -397,14 +441,20 @@ func (s *Store) recoverDirectRows(tx *gorm.DB, rows []Task) error {
 		if e := s.abandonDirect(tx, t); e != nil {
 			return e
 		}
-		if t.Phase == "reconcile" || t.Attempts >= t.MaxAttempts || !now.Before(t.Deadline) {
-			if e := s.reconcileDirect(tx, &t, now, "lease or budget exhausted"); e != nil {
+		if t.Phase == "reconcile" {
+			if e := s.stopDirect(tx, &t, NoResult, "receipt check exhausted", now); e != nil {
+				return e
+			}
+			continue
+		}
+		if reason := executionFailure(t, now); reason != "" {
+			if e := s.reconcileDirect(tx, &t, reason, t.LastError, now); e != nil {
 				return e
 			}
 			continue
 		}
 		if t.Dispatches >= t.MaxDispatches {
-			if e := s.stopDirect(tx, &t, "publication budget exhausted", now); e != nil {
+			if e := s.stopDirect(tx, &t, DispatchAttemptsExhausted, t.LastError, now); e != nil {
 				return e
 			}
 			continue

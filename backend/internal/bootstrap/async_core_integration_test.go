@@ -114,6 +114,35 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 			if err := admin.Exec("GRANT USAGE ON SCHEMA " + schema + " TO " + reader + ";GRANT SELECT ON ALL TABLES IN SCHEMA " + schema + " TO " + reader).Error; err != nil {
 				t.Fatal(err)
 			}
+			for key, grants := range map[string]string{
+				"TEST_CORE_OUTBOX_DSN":   "GRANT SELECT ON outbox_events TO ",
+				"TEST_CACHE_RECEIPT_DSN": "GRANT SELECT,INSERT ON cache_projection_receipts TO ",
+			} {
+				dsn := os.Getenv(key)
+				if dsn == "" {
+					continue
+				}
+				u, err := url.Parse(dsn)
+				if err != nil || u.User == nil {
+					t.Fatal("invalid fixture DSN", key)
+				}
+				role := u.User.Username()
+				if strings.ContainsAny(role, `";`) {
+					t.Fatal("invalid fixture role", key)
+				}
+				q := u.Query()
+				q.Set("search_path", schema+",public")
+				u.RawQuery = q.Encode()
+				t.Setenv(key, u.String())
+				if err := scoped.Exec("GRANT USAGE ON SCHEMA " + schema + " TO " + role + ";" + grants + role).Error; err != nil {
+					t.Fatal(err)
+				}
+				if key == "TEST_CACHE_RECEIPT_DSN" {
+					if err := scoped.Exec("GRANT SELECT ON cache_domains,folder_read_versions,owner_read_versions,media_read_versions,file_entries,file_objects,object_variants,shares TO " + role).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 		}
 		t.Cleanup(func() {
 			db, err := gorm.Open(postgres.Open(original), &gorm.Config{})
@@ -130,6 +159,11 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	}
 	scope("TEST_POSTGRES_DSN", false)
 	scope("TEST_CONTROL_POSTGRES_DSN", true)
+	outboxDSN := os.Getenv("TEST_CORE_OUTBOX_DSN")
+	if outboxDSN == "" {
+		outboxDSN = os.Getenv("TEST_POSTGRES_READONLY_DSN")
+	}
+	t.Setenv("CORE_OUTBOX_DSN", outboxDSN)
 	t.Setenv("ASYNC_BROKER_PREFIX", "bx.async.test."+suffix)
 	for key, value := range map[string]string{"POSTGRES_PRIMARY_DSN": os.Getenv("TEST_POSTGRES_DSN"), "POSTGRES_READONLY_DSN": os.Getenv("TEST_POSTGRES_READONLY_DSN"), "ASYNC_CONTROL_DSN": os.Getenv("TEST_CONTROL_POSTGRES_DSN"), "RABBITMQ_URL": os.Getenv("TEST_RABBITMQ_URL"), "S3_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_PUBLIC_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_ACCESS_KEY": os.Getenv("TEST_MINIO_ACCESS_KEY"), "S3_SECRET_KEY": os.Getenv("TEST_MINIO_SECRET_KEY"), "S3_BUCKET": "async-core-test", "AI_ENABLED": "false", "CACHE_ENABLED": "false", "ETCD_ENABLED": "false", "PARSER_REMOTE_ENABLED": "false", "S3_PUBLIC_PATH_PREFIX": "", "POSTGRES_MAX_OPEN_CONNS": "4", "POSTGRES_MAX_IDLE_CONNS": "2", "ASYNC_CONTROL_MAX_OPEN_CONNS": "4", "ASYNC_CONTROL_MAX_IDLE_CONNS": "1", "ASYNC_CONTROL_CRITICAL_CONNS": "2", "ASYNC_RETRY_BASE": "100ms", "ASYNC_RETRY_CAP": "1s", "OBJECT_GC_DELAY": "100ms", "ASYNC_GC_SCAN_INTERVAL": "100ms"} {
 		t.Setenv(key, value)
@@ -296,6 +330,17 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		role := role
 		start(role, func(c context.Context, cfg config.Config, l *slog.Logger) error { return RunAsync(c, cfg, l, role) })
 	}
+	cacheSmoke := os.Getenv("TEST_CACHE_RECEIPT_DSN") != "" && os.Getenv("TEST_REDIS_ADDR") != ""
+	if cacheSmoke {
+		start("cache-worker", func(c context.Context, cfg config.Config, l *slog.Logger) error {
+			cfg.AI.Enabled = true
+			cfg.ReadCache.AISourceDSN = "postgres://unavailable@127.0.0.1:1/ai"
+			cfg.ReadCache.AIReceiptDSN = cfg.ReadCache.AISourceDSN
+			cfg.ReadCache.CoreReceiptDSN = os.Getenv("TEST_CACHE_RECEIPT_DSN")
+			cfg.Redis.CacheAddr = os.Getenv("TEST_REDIS_ADDR")
+			return RunAsync(c, cfg, l, "cache-worker")
+		})
+	}
 	await("multipart initialized", func() bool { return request("GET", "/api/v1/uploads/"+sessionID, nil, 200)["status"] == "created" })
 	signed := request("POST", "/api/v1/uploads/"+sessionID+"/parts/presign", map[string]any{"part_numbers": []int{1}}, 200)["parts"].([]any)[0].(map[string]any)["url"].(string)
 	put, _ := http.NewRequestWithContext(ctx, "PUT", signed, bytes.NewReader(content))
@@ -345,6 +390,18 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	quotaResult := request("GET", "/api/v1/users/me/quota", nil, 200)
 	if quotaResult["reserved_bytes"] != float64(0) || quotaResult["used_logical_bytes"] != float64(len(content)) {
 		t.Fatal("quota", quotaResult)
+	}
+	if cacheSmoke {
+		await("Core cache completion while AI is unavailable", func() bool {
+			var taskID string
+			_ = control.Raw("SELECT id::text FROM tasks WHERE queue='core-cache' AND effect_target='core' AND outcome='succeeded' ORDER BY updated_at DESC LIMIT 1").Scan(&taskID).Error
+			if taskID == "" {
+				return false
+			}
+			var count int64
+			err := business.Table("cache_projection_receipts").Where("task_id=? AND source='core'", taskID).Count(&count).Error
+			return err == nil && count == 1
+		})
 	}
 	t.Log("real multipart -> merge -> verify -> copy -> file/download -> thumbnail -> staging cleanup passed")
 	// AI split publication is exercised by TestAISplitRealDependencies.

@@ -145,6 +145,6 @@ done
 
 # set -e reaches this only when every requested image has built successfully.
 # Cleanup failure must be visible without turning a successful build into a failure.
-if ! python3 "$deploy_dir/image_cleanup.py" cleanup --tag "$image_tag"; then
+if [[ ${BUILD_DEFER_IMAGE_CLEANUP:-false} != true ]] && ! python3 "$deploy_dir/image_cleanup.py" cleanup --tag "$image_tag"; then
   echo "Images built successfully, but old-image cleanup did not complete; see errors above." >&2
 fi

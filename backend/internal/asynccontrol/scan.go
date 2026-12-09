@@ -48,6 +48,10 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	err := s.DB.WithContext(ctx).Raw(`SELECT
 		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
 			AND attname='receipt_check_deadline' AND NOT attisdropped)
+		AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
+			AND attname='failure_reason' AND NOT attisdropped)
+			AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
+				AND attname='reroute_pending' AND NOT attisdropped)
 		AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
 			AND attname='protocol_version' AND NOT attisdropped)
 		AND to_regclass('task_chains') IS NOT NULL`).Scan(&ready).Error

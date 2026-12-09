@@ -9,7 +9,7 @@ import sys
 path = Path(sys.argv[1])
 content = path.read_text()
 values = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", content, re.M))
-for key in ("CACHE_RECEIPT_PASSWORD", "AI_CACHE_SOURCE_PASSWORD", "AI_CACHE_RECEIPT_PASSWORD"):
+for key in ("CACHE_RECEIPT_PASSWORD", "AI_CACHE_SOURCE_PASSWORD", "AI_CACHE_RECEIPT_PASSWORD", "CORE_OUTBOX_PASSWORD", "AI_OUTBOX_PASSWORD", "CORE_CACHE_CONTROL_PASSWORD", "AI_CACHE_CONTROL_PASSWORD"):
     if values.get(key):
         continue
     value = secrets.token_hex(32)

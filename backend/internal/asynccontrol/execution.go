@@ -256,7 +256,7 @@ func (s *Store) reconcile(tx *gorm.DB, t *Task, now time.Time, reason string) er
 
 func (s *Store) stop(tx *gorm.DB, t *Task, reason string, now time.Time) error {
 	if t.IsDirect() {
-		return s.stopDirect(tx, t, reason, now)
+		return s.stopDirect(tx, t, NoResult, reason, now)
 	}
 	if Terminal(t.State) {
 		return nil

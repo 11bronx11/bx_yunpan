@@ -2,7 +2,10 @@ package upload
 
 import (
 	"context"
+	"time"
 
+	"github.com/11bronx11/bx_yunpan/backend/internal/eventcontract"
+	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -41,4 +44,13 @@ func (s *Service) maintenancePage(ctx context.Context, kind string, candidates *
 		delete(s.scanAfter, kind)
 	}
 	return nil
+}
+
+// RequestExpiry is shared by session creation and recovery of missing requests.
+func RequestExpiry(ctx context.Context, tx *gorm.DB, session, owner uuid.UUID, expiresAt time.Time) error {
+	return outbox.AddTypedOnce(ctx, tx, eventcontract.EnvelopeInput{
+		EventID:   uuid.NewSHA1(session, []byte("upload-expiry-request")),
+		EventType: eventcontract.EventUploadExpiryRequestedV1, AggregateID: session, AggregateVersion: 1,
+		Producer: "upload", Payload: eventcontract.UploadExpiryRequestedV1{UploadID: session, OwnerID: owner, ExpiresAt: expiresAt.UTC()},
+	})
 }

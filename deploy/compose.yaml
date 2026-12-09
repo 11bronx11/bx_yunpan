@@ -1,5 +1,12 @@
 name: bx-yunpan
 
+x-async-control-dsn: &async-control-dsn ${ASYNC_CONTROL_DSN:-postgres://${ASYNC_POSTGRES_USER:-yunpan_control}:${ASYNC_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-yunpan}}@async-postgres:5432/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}
+x-core-outbox-dsn: &core-outbox-dsn ${CORE_OUTBOX_DSN:-postgres://yunpan_core_outbox:${CORE_OUTBOX_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}
+x-ai-outbox-dsn: &ai-outbox-dsn ${AI_OUTBOX_DSN:-postgres://yunpan_ai_outbox:${AI_OUTBOX_PASSWORD:-}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+x-cache-receipt-dsn: &cache-receipt-dsn ${CACHE_RECEIPT_DSN:-postgres://yunpan_cache_receipt:${CACHE_RECEIPT_PASSWORD}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}
+x-ai-cache-source-dsn: &ai-cache-source-dsn ${AI_CACHE_SOURCE_DSN:-postgres://yunpan_ai_cache_source:${AI_CACHE_SOURCE_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+x-ai-cache-receipt-dsn: &ai-cache-receipt-dsn ${AI_CACHE_RECEIPT_DSN:-postgres://yunpan_ai_cache_receipt:${AI_CACHE_RECEIPT_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+
 x-app-environment: &app-environment
   AI_ASK_ENABLED: "${AI_ASK_ENABLED:-true}"
   AI_PROJECTION_NAMESPACE: "${AI_PROJECTION_NAMESPACE:-bx-ai}"
@@ -63,7 +70,7 @@ x-app-environment: &app-environment
   ASYNC_MAX_DISPATCHES: ${ASYNC_MAX_DISPATCHES:-20}
   ASYNC_TASK_LIFETIME: ${ASYNC_TASK_LIFETIME:-24h}
   ASYNC_STAGING_DAYS: ${ASYNC_STAGING_DAYS:-14}
-  ASYNC_CONTROL_DSN: ${ASYNC_CONTROL_DSN:-postgres://${ASYNC_POSTGRES_USER:-yunpan_control}:${ASYNC_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-yunpan}}@async-postgres:5432/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}
+  ASYNC_CONTROL_DSN: *async-control-dsn
   ASYNC_CONTROL_MAX_OPEN_CONNS: ${ASYNC_CONTROL_MAX_OPEN_CONNS:-8}
   ASYNC_CONTROL_MAX_IDLE_CONNS: ${ASYNC_CONTROL_MAX_IDLE_CONNS:-2}
   ASYNC_CONTROL_CRITICAL_CONNS: ${ASYNC_CONTROL_CRITICAL_CONNS:-2}
@@ -103,9 +110,11 @@ x-app-environment: &app-environment
   RABBITMQ_PUBLISH_TIMEOUT: ${RABBITMQ_PUBLISH_TIMEOUT:-5s}
   TASK_CANCEL_GRACE: ${TASK_CANCEL_GRACE:-10s}
   CACHE_ENABLED: ${CACHE_ENABLED:-true}
-  CACHE_RECEIPT_DSN: ${CACHE_RECEIPT_DSN:-postgres://yunpan_cache_receipt:${CACHE_RECEIPT_PASSWORD}@postgres:5432/${POSTGRES_DB:-yunpan}?sslmode=disable}
-  AI_CACHE_SOURCE_DSN: ${AI_CACHE_SOURCE_DSN:-postgres://yunpan_ai_cache_source:${AI_CACHE_SOURCE_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
-  AI_CACHE_RECEIPT_DSN: ${AI_CACHE_RECEIPT_DSN:-postgres://yunpan_ai_cache_receipt:${AI_CACHE_RECEIPT_PASSWORD}@ai-postgres:5432/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}
+  CACHE_RECEIPT_DSN: ""
+  AI_CACHE_SOURCE_DSN: ""
+  AI_CACHE_RECEIPT_DSN: ""
+  CORE_OUTBOX_DSN: ""
+  AI_OUTBOX_DSN: ""
   MUTATION_RECEIPT_PREVIOUS_SECRETS: ${MUTATION_RECEIPT_PREVIOUS_SECRETS:-}
   CLIENT_CACHE_ENABLED: ${CLIENT_CACHE_ENABLED:-false}
   READ_CACHE_PROTOCOL_VERSION: ${READ_CACHE_PROTOCOL_VERSION:-1}
@@ -340,6 +349,7 @@ services:
       AI_QUERY_PASSWORD: ${AI_QUERY_PASSWORD}
       AI_COMPUTE_PASSWORD: ${AI_COMPUTE_PASSWORD}
       AI_COMMIT_PASSWORD: ${AI_COMMIT_PASSWORD}
+      AI_OUTBOX_PASSWORD: ${AI_OUTBOX_PASSWORD:-}
       AI_CACHE_SOURCE_PASSWORD: ${AI_CACHE_SOURCE_PASSWORD:-}
       AI_CACHE_RECEIPT_PASSWORD: ${AI_CACHE_RECEIPT_PASSWORD:-}
     volumes: ["./ai-role-init.sql:/ai-role-init.sql:ro"]
@@ -632,6 +642,19 @@ services:
       async-postgres: {condition: service_healthy}
     restart: "no"
 
+  cache-control-init:
+    profiles: ["client-cache", "ai-split"]
+    image: ${DOCKER_REGISTRY:-docker.io}/library/postgres:17-alpine
+    environment:
+      ASYNC_CONTROL_DSN: *async-control-dsn
+      CORE_CACHE_CONTROL_PASSWORD: ${CORE_CACHE_CONTROL_PASSWORD:-}
+      AI_CACHE_CONTROL_PASSWORD: ${AI_CACHE_CONTROL_PASSWORD:-}
+    volumes: ["./cache-control-init.sql:/cache-control-init.sql:ro"]
+    entrypoint: ["sh", "-ec", 'exec psql -X -q "$${ASYNC_CONTROL_DSN}" -f /cache-control-init.sql']
+    depends_on:
+      migrate-control: {condition: service_completed_successfully}
+    restart: "no"
+
   async-reader-init:
     profiles: ["app"]
     image: ${DOCKER_REGISTRY:-docker.io}/library/postgres:17-alpine
@@ -642,6 +665,7 @@ services:
       PGDATABASE: ${POSTGRES_DB:-yunpan}
       READER: ${POSTGRES_READER_USER:-yunpan_async_reader}
       READER_PASSWORD: ${POSTGRES_READER_PASSWORD:-${POSTGRES_PASSWORD:-yunpan}}
+      CORE_OUTBOX_PASSWORD: ${CORE_OUTBOX_PASSWORD:-}
       CACHE_RECEIPT_PASSWORD: ${CACHE_RECEIPT_PASSWORD:-}
     volumes: ["./async-reader-init.sql:/reader.sql:ro"]
     entrypoint: ["/bin/sh", "-ec"]
@@ -687,6 +711,9 @@ services:
       APP_ROLE: async-control
       POSTGRES_PRIMARY_DSN: ""
       POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      CORE_OUTBOX_DSN: *core-outbox-dsn
+      AI_OUTBOX_DSN: *ai-outbox-dsn
     depends_on:
       async-reader-init: {condition: service_completed_successfully}
       migrate-control: {condition: service_completed_successfully}
@@ -1044,7 +1071,16 @@ services:
         GO_BUILD_PARALLELISM: ${GO_BUILD_PARALLELISM:-1}
         GO_BUILD_MAX_PROCS: ${GO_BUILD_MAX_PROCS:-2}
         TARGET: worker
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      POSTGRES_PRIMARY_DSN: ""
+      POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      AI_QUERY_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_COMMIT_DSN: ""
+      CORE_OUTBOX_DSN: *core-outbox-dsn
+      AI_OUTBOX_DSN: *ai-outbox-dsn
     expose:
       - "8083"
     depends_on:
@@ -1073,7 +1109,16 @@ services:
         GO_BUILD_PARALLELISM: ${GO_BUILD_PARALLELISM:-1}
         GO_BUILD_MAX_PROCS: ${GO_BUILD_MAX_PROCS:-2}
         TARGET: outbox-relay
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      POSTGRES_PRIMARY_DSN: ""
+      POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      AI_QUERY_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_COMMIT_DSN: ""
+      CORE_OUTBOX_DSN: *core-outbox-dsn
+      AI_OUTBOX_DSN: *ai-outbox-dsn
     expose: ["8083"]
     depends_on:
       rabbitmq: {condition: service_healthy}
@@ -1453,7 +1498,7 @@ services:
     mem_limit: 384m
     restart: unless-stopped
 
-  cache-worker:
+  cache-worker: &cache-worker-service
     profiles: ["client-cache"]
     image: bx-yunpan-cache-worker:${APP_IMAGE_TAG:-local}
     build:
@@ -1466,6 +1511,15 @@ services:
         TARGET: cache-worker
     environment:
       <<: *app-environment
+      APP_ROLE: cache-worker
+      ASYNC_CONTROL_DSN: ${CORE_CACHE_CONTROL_DSN:-postgres://yunpan_core_cache_control:${CORE_CACHE_CONTROL_PASSWORD:-}@async-postgres:5432/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}
+      POSTGRES_PRIMARY_DSN: ""
+      POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      AI_QUERY_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_COMMIT_DSN: ""
+      CACHE_RECEIPT_DSN: *cache-receipt-dsn
       DASHSCOPE_API_KEY: ""
       S3_ACCESS_KEY: ""
       S3_SECRET_KEY: ""
@@ -1473,7 +1527,7 @@ services:
     expose: ["8083"]
     depends_on:
       migrate: {condition: service_completed_successfully}
-      migrate-control: {condition: service_completed_successfully}
+      cache-control-init: {condition: service_completed_successfully}
       async-reader-init: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -1488,6 +1542,32 @@ services:
       timeout: 3s
       retries: 6
       start_period: 15s
+
+  ai-cache-worker:
+    <<: *cache-worker-service
+    profiles: ["ai-split"]
+    environment:
+      <<: *app-environment
+      APP_ROLE: ai-cache-worker
+      ASYNC_CONTROL_DSN: ${AI_CACHE_CONTROL_DSN:-postgres://yunpan_ai_cache_control:${AI_CACHE_CONTROL_PASSWORD:-}@async-postgres:5432/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}
+      DASHSCOPE_API_KEY: ""
+      S3_ACCESS_KEY: ""
+      S3_SECRET_KEY: ""
+      POSTGRES_PRIMARY_DSN: ""
+      POSTGRES_DSN: ""
+      POSTGRES_READONLY_DSN: ""
+      AI_QUERY_DSN: ""
+      AI_COMPUTE_DSN: ""
+      AI_COMMIT_DSN: ""
+      AI_CACHE_SOURCE_DSN: *ai-cache-source-dsn
+      AI_CACHE_RECEIPT_DSN: *ai-cache-receipt-dsn
+      WORKER_METRICS_ADDR: :8083
+    depends_on:
+      cache-control-init: {condition: service_completed_successfully}
+      ai-role-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
 
 volumes:
   ai-postgres-data:

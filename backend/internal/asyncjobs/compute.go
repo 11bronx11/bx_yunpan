@@ -11,12 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"database/sql"
 	"github.com/minio/minio-go/v7"
 	"gorm.io/gorm"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asyncprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/media"
+	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
+	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
 )
 
 type Computer struct {
@@ -67,6 +70,12 @@ func (c *Computer) Compute(ctx context.Context, t asynccontrol.Task) (asyncproto
 		out.UploadID = id
 		return out, nil
 	case "multipart.complete":
+		if len(in.Parts) == 0 {
+			current, err := c.loadMultipartComplete(ctx, &in)
+			if err != nil || !current {
+				return asyncprotocol.Output{Noop: !current}, err
+			}
+		}
 		parts := make([]minio.CompletePart, 0, len(in.Parts))
 		for _, p := range in.Parts {
 			parts = append(parts, minio.CompletePart{PartNumber: p.Number, ETag: p.ETag})
@@ -195,4 +204,47 @@ func (c *Computer) recordOutput(ctx context.Context, t asynccontrol.Task, bucket
 		return recordPrivateOutput(c.OutputWriter.WithContext(ctx), t, bucket, key, c.OutputSafety)
 	}
 	return c.Control.RecordOutput(ctx, t, bucket, key)
+}
+
+// New completion tasks carry only the operation and session identity. The
+// upload transaction freezes the confirmed parts before recording the intent.
+func (c *Computer) loadMultipartComplete(ctx context.Context, in *asyncprotocol.Input) (bool, error) {
+	if c.Read == nil {
+		return false, errors.New("multipart completion requires business readonly connection")
+	}
+	current := false
+	err := c.Read.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var session upload.Session
+		if err := tx.Take(&session, "id=? AND user_id=?", in.SessionID, in.OwnerID).Error; err != nil {
+			return missingResource(err)
+		}
+		if session.Status != upload.StatusCompleting {
+			return nil
+		}
+		var op storageops.Operation
+		if err := tx.Take(&op, "id=? AND upload_session_id=? AND operation_type=?", in.OperationID, session.ID, storageops.MultipartComplete).Error; err != nil {
+			return missingResource(err)
+		}
+		if op.SourceBucket != session.Bucket || op.SourceKey != session.ObjectKey ||
+			op.StorageUploadID == "" || op.StorageUploadID != session.StorageUploadID {
+			return asynccontrol.ErrInvalid
+		}
+		var parts []upload.Part
+		if err := tx.Where("session_id=?", session.ID).Order("part_number").Find(&parts).Error; err != nil {
+			return err
+		}
+		if len(parts) == 0 || len(parts) != session.PartCount {
+			return asynccontrol.ErrInvalid
+		}
+		for i, part := range parts {
+			if part.PartNumber != i+1 || part.ETag == "" {
+				return asynccontrol.ErrInvalid
+			}
+			in.Parts = append(in.Parts, asyncprotocol.Part{Number: part.PartNumber, ETag: part.ETag})
+		}
+		in.Bucket, in.Key, in.UploadID, in.Size = op.SourceBucket, op.SourceKey, op.StorageUploadID, session.SizeBytes
+		current = true
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return current, err
 }

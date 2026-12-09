@@ -86,6 +86,9 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 		}
 	case storageops.MultipartComplete:
 		if session.Status == StatusCompleting {
+			if out.Noop {
+				return decision, ErrInvalidInput
+			}
 			if err := tx.Model(&Session{}).Where("id=?", session.ID).Updates(map[string]any{"status": StatusVerifying, "version": gorm.Expr("version+1"), "updated_at": gorm.Expr("clock_timestamp()")}).Error; err != nil {
 				return decision, err
 			}

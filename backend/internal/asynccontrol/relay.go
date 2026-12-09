@@ -17,6 +17,7 @@ type Event struct {
 	ID, AggregateID  uuid.UUID
 	EventType        string
 	Payload          datatypes.JSON
+	TaskContext      datatypes.JSON
 	TraceContext     datatypes.JSON
 	XID              string `gorm:"column:event_xid"`
 	Seq              int64
@@ -30,15 +31,16 @@ type Position struct {
 type (
 	Planner func(context.Context, Event) ([]Spec, error)
 	Relay   struct {
-		Accept      func(*gorm.DB, Task, Event, Spec) error
-		Control     *Store
-		Business    *gorm.DB // explicitly read-only connection to the business primary
-		Source      string
-		SourceTable string
-		PlanDomain  string
-		ModuleName  string
-		Rows, Bytes int
-		Plan        Planner
+		Accept          func(*gorm.DB, Task, Event, Spec) error
+		Control         *Store
+		Business        *gorm.DB // explicitly read-only connection to the business primary
+		Source          string
+		SourceTable     string
+		ReadTaskContext bool
+		PlanDomain      string
+		ModuleName      string
+		Rows, Bytes     int
+		Plan            Planner
 	}
 )
 
@@ -58,8 +60,12 @@ func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
 	if table != "outbox_events" && table != "ai_cache_projection_outbox" && table != "ai_task_outbox" {
 		return nil, ErrInvalid
 	}
+	columns := ""
+	if r.ReadTaskContext && table == "outbox_events" {
+		columns = ",task_context"
+	}
 	var events []Event
-	err := r.Business.WithContext(ctx).Raw(`SELECT id,aggregate_id,event_type,payload,trace_context,event_xid::text,seq,created_at,aggregate_version
+	err := r.Business.WithContext(ctx).Raw(`SELECT id,aggregate_id,event_type,payload,trace_context,event_xid::text,seq,created_at,aggregate_version`+columns+`
  FROM `+table+`
  WHERE event_xid < pg_snapshot_xmin(pg_current_snapshot())
  AND (event_xid,seq) > (?::xid8,?) ORDER BY event_xid,seq LIMIT ?`, p.LastXID, p.LastSeq, r.Rows).Scan(&events).Error
@@ -130,6 +136,15 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 			specs, planErr = r.Plan(ctx, e)
 		} else {
 			planErr = ErrInvalid
+		}
+		if planErr == nil && r.PlanDomain != "" {
+			for _, spec := range specs {
+				def, err := r.Control.Registry.Validate(spec)
+				if err != nil || def.Target() != r.PlanDomain {
+					planErr = ErrInvalid
+					break
+				}
+			}
 		}
 		if planErr != nil && digestErr == nil && len(e.Payload) <= r.Bytes && !errors.Is(planErr, ErrInvalid) {
 			return 0, planErr

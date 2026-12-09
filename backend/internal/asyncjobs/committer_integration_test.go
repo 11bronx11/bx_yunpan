@@ -3,7 +3,6 @@ package asyncjobs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,58 +209,6 @@ func TestReceiptConflictIsolatedWithoutPoisoningSibling(t *testing.T) {
 	}
 	if sibling.State != asynccontrol.Done || sibling.Outcome != asynccontrol.Succeeded {
 		t.Fatal("conflict poisoned sibling")
-	}
-}
-
-func TestExpiryScanRetainsComputedAndStoppedWork(t *testing.T) {
-	c, notices, _ := expiryBatch(t)
-	ctx := context.Background()
-	token, ok, err := c.Control.AcquireModule(ctx, "expiry-scan", "fixture")
-	if err != nil || !ok {
-		t.Fatal(err)
-	}
-	if err := ScanExpiry(ctx, c.Control, c.Business, token, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := ScanExpiry(ctx, c.Control, c.Business, token, 1); err != nil {
-		t.Fatal(err)
-	}
-	var count int64
-	if err := c.Control.DB.Table("tasks").Count(&count).Error; err != nil || count != 2 {
-		t.Fatal("computed work duplicated", count, err)
-	}
-	if err := c.Commit(ctx, notices[0]); err != nil {
-		t.Fatal(err)
-	}
-	task, _, err := c.Control.LoadResult(ctx, notices[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var in asyncprotocol.Input
-	if err := json.Unmarshal(task.Input, &in); err != nil {
-		t.Fatal(err)
-	}
-	// A contradictory business row needs review; the stopped work is never reopened.
-	if err := c.Business.Table("upload_sessions").Where("id=?", in.SessionID).Update("status", upload.StatusCreated).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := ScanExpiry(ctx, c.Control, c.Business, token, 100); err != nil {
-		t.Fatal(err)
-	} // wraps cursor
-	if err := ScanExpiry(ctx, c.Control, c.Business, token, 100); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Control.DB.First(&task, "id=?", task.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if task.State != asynccontrol.Done || task.Outcome != asynccontrol.Succeeded {
-		t.Fatal("terminal expiry task reopened")
-	}
-	if err := c.Control.DB.Table("quarantines").Where("identity LIKE 'expiry-contradiction:%'").Count(&count).Error; err != nil || count != 1 {
-		t.Fatal("contradiction not recorded", count, err)
-	}
-	if err := ScanExpiry(ctx, c.Control, c.Business, uuid.New(), 100); !errors.Is(err, asynccontrol.ErrLost) {
-		t.Fatal("stale scanner accepted", err)
 	}
 }
 

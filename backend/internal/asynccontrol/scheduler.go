@@ -3,6 +3,7 @@ package asynccontrol
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,7 +70,7 @@ func errorText(err error) string {
 	if err == nil {
 		return ""
 	}
-	return err.Error()
+	return strings.ReplaceAll(strings.ToValidUTF8(err.Error(), "�"), "\x00", "\\x00")
 }
 
 // Recovery is limited to expired leases, deadlines and exhausted sends. A

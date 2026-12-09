@@ -7,6 +7,7 @@ import (
 )
 
 type Async struct {
+	CoreOutboxDSN, AIOutboxDSN                                       string
 	BrokerPrefix                                                     string
 	MaxAttempts, MaxDispatches, StagingDays                          int
 	TaskLifetime                                                     time.Duration
@@ -24,6 +25,7 @@ type Async struct {
 
 func loadAsync() Async {
 	return Async{
+		CoreOutboxDSN: env("CORE_OUTBOX_DSN", ""), AIOutboxDSN: env("AI_OUTBOX_DSN", ""),
 		BrokerPrefix: env("ASYNC_BROKER_PREFIX", "bx.async.v3"),
 		MaxAttempts:  envInt("ASYNC_MAX_ATTEMPTS", 12), MaxDispatches: envInt("ASYNC_MAX_DISPATCHES", 20), StagingDays: envInt("ASYNC_STAGING_DAYS", 14), TaskLifetime: envDuration("ASYNC_TASK_LIFETIME", 24*time.Hour),
 		ControlDSN: env("ASYNC_CONTROL_DSN", ""), BusinessReadDSN: env("POSTGRES_READONLY_DSN", ""),
@@ -42,8 +44,13 @@ func (c Config) validateAsync() error {
 			return errors.New("AI command service identity and target required")
 		}
 	}
-	if c.AI.Enabled && (c.Role == "async-control" || c.Role == "cache-worker") && (c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
-		return errors.New("AI cache source and receipt DSNs required for enabled cache projection")
+	if c.Role == "async-control" || c.Role == "worker" || c.Role == "outbox-relay" {
+		if a.CoreOutboxDSN == "" || c.AI.Enabled && a.AIOutboxDSN == "" {
+			return errors.New("explicit Core and enabled AI outbox reader DSNs are required")
+		}
+	}
+	if c.Role == "ai-cache-worker" && (c.Redis.CacheAddr == "" || c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
+		return errors.New("AI cache worker requires Redis and AI cache source and receipt DSNs")
 	}
 	if c.Role == "cache-worker" && (c.Redis.CacheAddr == "" || c.ReadCache.CoreReceiptDSN == "") {
 		return errors.New("cache-worker requires cache Redis and receipt writer DSN")
@@ -56,7 +63,7 @@ func (c Config) validateAsync() error {
 			return errors.New("storage endpoint, bucket and credentials are required for storage roles")
 		}
 	}
-	if strings.TrimSpace(a.ControlDSN) == "" || strings.TrimSpace(a.BusinessReadDSN) == "" {
+	if strings.TrimSpace(a.ControlDSN) == "" || asyncBusinessReader(c.Role) && strings.TrimSpace(a.BusinessReadDSN) == "" {
 		return errors.New("ASYNC_CONTROL_DSN and POSTGRES_READONLY_DSN are required for async roles")
 	}
 	if a.ControlDSN == a.BusinessReadDSN || a.ControlDSN == c.Postgres.PrimaryDSN {
@@ -76,6 +83,14 @@ func (c Config) validateAsync() error {
 		return errors.New("domain worker requires business write DSN")
 	}
 	return nil
+}
+
+func asyncBusinessReader(role string) bool {
+	switch role {
+	case "async-control", "worker", "outbox-relay", "cache-worker", "ai-cache-worker":
+		return false
+	}
+	return true
 }
 
 func (a Async) validateRuntime() error {

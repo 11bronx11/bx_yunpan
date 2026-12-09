@@ -157,7 +157,7 @@ def main():
     storage.make_bucket(bucket)
     api_ports, web_port = [port(), port()], port()
     env = os.environ.copy()
-    env.update(POSTGRES_PRIMARY_DSN=biz, POSTGRES_READONLY_DSN=read, ASYNC_CONTROL_DSN=ctrl,
+    env.update(POSTGRES_PRIMARY_DSN=biz, POSTGRES_READONLY_DSN=read, CORE_OUTBOX_DSN=read, ASYNC_CONTROL_DSN=ctrl,
                RABBITMQ_URL=config["TEST_RABBITMQ_URL"], ASYNC_BROKER_PREFIX="bx.validation." + suffix,
                S3_ENDPOINT=config["TEST_MINIO_ENDPOINT"], S3_PUBLIC_ENDPOINT=f"127.0.0.1:{web_port}",
                S3_PUBLIC_PATH_PREFIX="/storage", S3_ACCESS_KEY=config["TEST_MINIO_ACCESS_KEY"],

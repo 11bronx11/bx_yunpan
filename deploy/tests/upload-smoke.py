@@ -65,7 +65,7 @@ def main():
     storage = core.Minio(config["TEST_MINIO_ENDPOINT"], access_key=config["TEST_MINIO_ACCESS_KEY"], secret_key=config["TEST_MINIO_SECRET_KEY"], secure=False)
     storage.make_bucket(bucket)
     api_port, web_port = core.port(), core.port()
-    env = dict(os.environ, POSTGRES_PRIMARY_DSN=biz, POSTGRES_READONLY_DSN=reader_dsn, ASYNC_CONTROL_DSN=ctrl,
+    env = dict(os.environ, POSTGRES_PRIMARY_DSN=biz, POSTGRES_READONLY_DSN=reader_dsn, CORE_OUTBOX_DSN=reader_dsn, ASYNC_CONTROL_DSN=ctrl,
         RABBITMQ_URL=config["TEST_RABBITMQ_URL"], ASYNC_BROKER_PREFIX="bx.upload-smoke." + suffix,
         S3_ENDPOINT=config["TEST_MINIO_ENDPOINT"], S3_PUBLIC_ENDPOINT=f"127.0.0.1:{web_port}", S3_PUBLIC_PATH_PREFIX="/storage",
         S3_ACCESS_KEY=config["TEST_MINIO_ACCESS_KEY"], S3_SECRET_KEY=config["TEST_MINIO_SECRET_KEY"], S3_BUCKET=bucket,

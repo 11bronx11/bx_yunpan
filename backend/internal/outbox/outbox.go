@@ -283,6 +283,10 @@ func AddEnvelope(tx *gorm.DB, envelope eventcontract.Envelope) error {
 }
 
 func addEnvelopeWithSearch(tx *gorm.DB, envelope eventcontract.Envelope, searchEnabled bool) error {
+	return addEnvelope(tx, envelope, false)
+}
+
+func addEnvelope(tx *gorm.DB, envelope eventcontract.Envelope, once bool) error {
 	if tx == nil {
 		return fmt.Errorf("outbox: nil transaction")
 	}
@@ -311,6 +315,9 @@ func addEnvelopeWithSearch(tx *gorm.DB, envelope eventcontract.Envelope, searchE
 		AggregateVersion: envelope.AggregateVersion,
 		Producer:         ptr(envelope.Producer),
 		OccurredAt:       ptr(envelope.OccurredAt),
+	}
+	if once {
+		tx = tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true})
 	}
 	if err := tx.Create(&event).Error; err != nil {
 		return err

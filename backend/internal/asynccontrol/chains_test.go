@@ -117,6 +117,10 @@ func TestTaskPlanRelayAndDependencies(t *testing.T) {
 		}
 	}
 	finish(root, Succeeded)
+	var quarantined int64
+	if err := s.DB.Table("quarantines").Where("task_id=?", root.ID).Count(&quarantined).Error; err != nil || quarantined != 0 {
+		t.Fatal("successful task was quarantined", quarantined, err)
+	}
 	task("b", Pending)
 	task("c", Pending)
 	task("d", Waiting)
@@ -194,4 +198,113 @@ func TestTaskPlanRelayAndDependencies(t *testing.T) {
 		}
 	}
 
+}
+
+func TestTaskPlanQuarantinesTerminalFailures(t *testing.T) {
+	for _, budget := range []string{"execution", "publication", "permanent", "deadline", "failed", "rejected", "superseded"} {
+		t.Run(budget, func(t *testing.T) {
+			s := directStore(t)
+			if budget == "execution" {
+				s.MaxAttempts = 1
+			}
+			if budget == "publication" {
+				s.MaxDispatches = 1
+			}
+			ctx := context.Background()
+			plan := testPlan()
+			body, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, digest, err := s.Registry.parsePlan(body, EffectCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			event := Event{ID: uuid.New(), EventType: TaskPlanEvent, AggregateID: plan.ID, Payload: body}
+			if err := s.DB.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(`INSERT INTO event_inbox(id,event_type,aggregate_id,input_digest,payload,plan,status,source_xid,source_seq)
+ VALUES(?,?,?,?,?::jsonb,'{}','accepted',pg_current_xact_id(),1)`, event.ID, event.EventType, event.AggregateID, digest, string(body)).Error; err != nil {
+					return err
+				}
+				return s.acceptPlan(tx, plan, EffectCore, digest, event)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			root, err := s.ChainTask(ctx, EffectCore, plan.ID, "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			wantState, wantOutcome, wantReason, wantPreviousError := Stopped, ExecutionAttemptsExhausted, ExecutionAttemptsExhausted, "source write failed"
+			switch budget {
+			case "execution", "permanent":
+				if budget == "permanent" {
+					wantOutcome, wantReason = PermanentFailure, PermanentFailure
+				}
+				claimed := dispatch(t, s, root)
+				if err := s.Fail(ctx, claimed, errors.New(wantPreviousError), budget == "permanent"); err != nil {
+					t.Fatal(err)
+				}
+				var count int64
+				if err := s.DB.Table("quarantines").Count(&count).Error; err != nil || count != 0 {
+					t.Fatal("isolated before final receipt lookup", count, err)
+				}
+				claimed = dispatch(t, s, root)
+				if claimed.Phase != "reconcile" || claimed.Attempts != 1 || claimed.Dispatches != 2 {
+					t.Fatal("unexpected final receipt check", claimed.Phase, claimed.Attempts, claimed.Dispatches)
+				}
+				if err := s.Fail(ctx, claimed, ErrReceiptMissing, false); err != nil {
+					t.Fatal(err)
+				}
+			case "publication":
+				wantState, wantOutcome, wantReason, wantPreviousError = Done, Skipped, DispatchAttemptsExhausted, "publisher unavailable"
+				reserved, ok, err := s.Reserve(ctx, root.Queue)
+				if err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				if err := s.Published(ctx, reserved, errors.New("publisher unavailable")); err != nil {
+					t.Fatal(err)
+				}
+			case "deadline":
+				wantState, wantOutcome, wantReason, wantPreviousError = Done, Skipped, DeadlineExceeded, ""
+				if err := s.DB.Model(&Task{}).Where("id=?", root.ID).Update("deadline", gorm.Expr("clock_timestamp()-interval '1 second'")).Error; err != nil {
+					t.Fatal(err)
+				}
+			case Failed, Rejected, Superseded:
+				wantState, wantOutcome, wantReason, wantPreviousError = Done, budget, budget, ""
+				claimed := dispatch(t, s, root)
+				c := completion(claimed)
+				c.Outcome = budget
+				for range 2 {
+					if err := s.Complete(ctx, claimed, c); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for range 2 {
+				if err := s.Recover(ctx, 10); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err = s.ChainTask(ctx, EffectCore, plan.ID, "a")
+			if err != nil || root.State != wantState || root.Outcome != wantOutcome {
+				t.Fatal("unexpected task outcome", root.State, root.Outcome, err)
+			}
+			var records []struct{ Identity, Reason, PreviousError, ChainID string }
+			if err := s.DB.Table("quarantines").Select("identity,reason,details->>'previous_error' AS previous_error,details->>'chain_id' AS chain_id").Where("task_id=?", root.ID).Find(&records).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(records) != 1 || records[0].Identity != "task:"+root.ID.String() || records[0].Reason != wantReason || records[0].PreviousError != wantPreviousError || records[0].ChainID != plan.ID.String() {
+				t.Fatal("unexpected quarantine records", records)
+			}
+			var quarantined int64
+			if err := s.DB.Table("quarantines").Where("reason=?", PredecessorFailed).Count(&quarantined).Error; err != nil || quarantined != int64(len(plan.Nodes)-1) {
+				t.Fatal("missing quarantine records for blocked successors", quarantined, err)
+			}
+			var skipped int64
+			if err := s.DB.Model(&Task{}).Where("chain_id=? AND id<>? AND state='done' AND outcome='skipped' AND attempts=0 AND dispatches=0", plan.ID, root.ID).Count(&skipped).Error; err != nil || skipped != int64(len(plan.Nodes)-1) {
+				t.Fatal("dependent tasks were not skipped", skipped, err)
+			}
+		})
+	}
 }

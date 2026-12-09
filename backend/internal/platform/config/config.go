@@ -491,6 +491,9 @@ func (c Config) Validate() error {
 	if err := c.ReadCache.validate(); err != nil {
 		return err
 	}
+	if c.Role == "ai-cache-worker" {
+		return c.validateAsync()
+	}
 	if isSplitRole(c.Role) {
 		return c.validateAISplit()
 	}

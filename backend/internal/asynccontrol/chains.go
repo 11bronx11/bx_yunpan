@@ -205,11 +205,17 @@ func skipDependents(tx *gorm.DB, chain, failed uuid.UUID, outcome string, now ti
     SELECT task_id FROM task_dependencies WHERE chain_id=? AND predecessor_id=?
     UNION
     SELECT d.task_id FROM task_dependencies d JOIN blocked b ON d.predecessor_id=b.id WHERE d.chain_id=?
+ ), skipped AS (
+    UPDATE tasks SET state='done',outcome='skipped',dispatch_state='stopped',failure_reason=?,last_error=?,
+      stopped_at=?,updated_at=?,version=version+1
+    WHERE state='waiting' AND id IN (SELECT id FROM blocked)
+    RETURNING id, kind, chain_id, outcome
  )
- UPDATE tasks SET state='done',outcome='skipped',dispatch_state='stopped',last_error=?,
-   stopped_at=?,updated_at=?,version=version+1
- WHERE state='waiting' AND id IN (SELECT id FROM blocked)`, chain, failed, chain,
-		fmt.Sprintf("predecessor %s: %s", failed, outcome), now, now).Error
+ INSERT INTO quarantines(identity,task_id,reason,details)
+ SELECT 'task:'||id::text,id,?,jsonb_build_object('kind',kind,'chain_id',chain_id,'outcome',outcome,
+     'predecessor_id',?::uuid,'predecessor_outcome',?::text)
+ FROM skipped ON CONFLICT(identity) DO NOTHING`, chain, failed, chain, PredecessorFailed,
+		fmt.Sprintf("predecessor %s: %s", failed, outcome), now, now, PredecessorFailed, failed, outcome).Error
 }
 
 func (s *Store) expireWaiting(ctx context.Context, limit int, leader ...uuid.UUID) (int, error) {
@@ -231,13 +237,12 @@ func (s *Store) expireWaiting(ctx context.Context, limit int, leader ...uuid.UUI
 			if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
 				return err
 			}
-			result := tx.Exec(`UPDATE tasks SET state='done',outcome='skipped',dispatch_state='stopped',
- last_error='deadline elapsed while waiting for predecessors',stopped_at=?,updated_at=?,version=version+1
- WHERE id=? AND state='waiting' AND deadline<=?`, now, now, candidate.ID, now)
+			var task Task
+			result := tx.Where("id=? AND state='waiting' AND deadline<=?", candidate.ID, now).Find(&task)
 			if result.Error != nil || result.RowsAffected == 0 {
 				return result.Error
 			}
-			return skipDependents(tx, candidate.ChainID, candidate.ID, "deadline elapsed", now)
+			return s.stopDirect(tx, &task, DeadlineExceeded, "deadline elapsed while waiting for predecessors", now)
 		}); err != nil {
 			return 0, err
 		}
@@ -246,11 +251,11 @@ func (s *Store) expireWaiting(ctx context.Context, limit int, leader ...uuid.UUI
 }
 
 type ChainTask struct {
-	ID, ChainID          uuid.UUID
-	Kind, State, Outcome string
-	LastError            string
-	Attempts, Dispatches int
-	Deadline             time.Time
+	ID, ChainID              uuid.UUID
+	Kind, State, Outcome     string
+	LastError, FailureReason string
+	Attempts, Dispatches     int
+	Deadline                 time.Time
 }
 
 // ChainTasks reads a bounded set of plans and includes waiting and terminal tasks.
@@ -262,7 +267,7 @@ func (s *Store) ChainTasks(ctx context.Context, domain string, chains []uuid.UUI
 		return nil, ErrInvalid
 	}
 	var tasks []ChainTask
-	err := s.DB.WithContext(ctx).Table("tasks").Select("tasks.id,tasks.chain_id,kind,state,outcome,last_error,attempts,dispatches,tasks.deadline").
+	err := s.DB.WithContext(ctx).Table("tasks").Select("tasks.id,tasks.chain_id,kind,state,outcome,last_error,failure_reason,attempts,dispatches,tasks.deadline").
 		Joins("JOIN task_chains c ON c.id=tasks.chain_id").Where("c.domain=? AND tasks.chain_id IN ?", domain, chains).
 		Order("tasks.chain_id,tasks.id").Scan(&tasks).Error
 	return tasks, err

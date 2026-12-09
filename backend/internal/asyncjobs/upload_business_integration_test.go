@@ -19,6 +19,7 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/eventcontract"
 	"github.com/11bronx11/bx_yunpan/backend/internal/identity"
 	"github.com/11bronx11/bx_yunpan/backend/internal/objectstore"
+	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
 	"github.com/11bronx11/bx_yunpan/backend/internal/platform/config"
 	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
 	"github.com/11bronx11/bx_yunpan/backend/internal/testdb"
@@ -549,5 +550,56 @@ func TestUploadBusinessFailureCannotOverwriteSuccessfulIntent(t *testing.T) {
 	}
 	if f.count(t, "storage_operations", "id=? AND state=? AND last_error IS NULL", x.in.OperationID, storageops.StateSucceeded) != 1 {
 		t.Fatal("late failure overwrote successful operation")
+	}
+}
+
+func TestExpiryScanPublishesThroughOutbox(t *testing.T) {
+	ctx := context.Background()
+	f := newBusinessUpload(t)
+	business := f.c.Business
+	s := f.create(t, "missed-expiry.bin")
+	if err := business.Where("aggregate_id=? AND event_type=?", s.ID, eventcontract.EventUploadExpiryRequestedV1).Delete(&outbox.Event{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := business.Model(&upload.Session{}).Where("id=?", s.ID).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := ScanExpiry(ctx, business, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count(t, "outbox_events", "aggregate_id=? AND event_type=?", s.ID, eventcontract.EventUploadExpiryRequestedV1) != 1 || f.occupied(t) != 128 {
+		t.Fatal("scan must append one request and leave quota for the consumer")
+	}
+	control := asynccontrol.New(testdb.Control(t))
+	token, ok, err := control.AcquireModule(ctx, "relay", "expiry-fixture")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	relay := asynccontrol.Relay{Control: control, Business: business, Source: "business-primary", ReadTaskContext: true,
+		PlanDomain: asynccontrol.EffectCore, Rows: 100, Bytes: 1 << 20, Plan: (&Planner{ProtocolVersion: 3}).PlanOutbox}
+	if n, err := relay.Step(ctx, token); err != nil || n == 0 {
+		t.Fatal(n, err)
+	}
+	task, ok, err := control.Reserve(ctx, "core-command")
+	if err != nil || !ok || task.SemanticKey != "upload.expire:"+s.ID.String() {
+		t.Fatal(task.Kind, ok, err)
+	}
+	task, ok, err = control.Claim(ctx, task.Notice())
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	f.c.Control = control
+	worker := DirectWorker{Committer: f.c}
+	result, due, err := worker.Execute(ctx, task)
+	if err != nil || due != nil || result.Outcome != asynccontrol.Succeeded {
+		t.Fatal(result, due, err)
+	}
+	if err := control.Complete(ctx, task, result); err != nil {
+		t.Fatal(err)
+	}
+	if f.session(t, s.ID).Status != upload.StatusExpired || f.occupied(t) != 0 {
+		t.Fatal("worker did not expire the session and release quota")
 	}
 }

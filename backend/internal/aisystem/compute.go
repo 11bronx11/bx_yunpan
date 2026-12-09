@@ -50,7 +50,9 @@ func (e *modelBuildError) Error() string {
 func (e *modelBuildError) Unwrap() error { return e.cause }
 
 func IsPermanentComputeError(err error) bool {
-	return errors.Is(err, asynccontrol.ErrInvalid) || ai.IsProviderPermanent(err) || ai.IsParsePermanent(err) || ai.IsParseUnsupported(err) || ai.IsParseResourceLimit(err)
+	var storageErr *sourceStorageError
+	return errors.As(err, &storageErr) || errors.Is(err, asynccontrol.ErrInvalid) ||
+		ai.IsProviderPermanent(err) || ai.IsParsePermanent(err) || ai.IsParseUnsupported(err) || ai.IsParseResourceLimit(err)
 }
 
 // ComputedValue stays in this process; it is never a generic stored manifest.
