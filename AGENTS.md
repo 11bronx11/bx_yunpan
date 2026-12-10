@@ -42,7 +42,7 @@ HTTP handler 不依赖 `internal/contract` 的生成代码，改接口时要同�
 
 夹具的隔离程度不一样：identity、outbox 等包在目标库里建独立 schema（RabbitMQ 用独立 vhost），结束时删除；storageops、recovery、upload 并发、sharing、search 等夹具使用独立迁移 schema；仍有兼容用例读写目标库 `public`，不能据此把整个测试套件指向开发库。outbox 的夹具还用 `CREATE TABLE ... LIKE public.<表>` 克隆表结构。所以要用一个跑过迁移的专用测试库，不要指向开发库。
 
-初始迁移分为业务库 `backend/migrations`（1–11）、控制库 `backend/control-migrations`（1–7）和 AI 库 `backend/ai-migrations`（1–7）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
+初始迁移分为业务库 `backend/migrations`（1–11）、控制库 `backend/control-migrations`（1–7）和 AI 库 `backend/ai-migrations`（1–8）。空库直接执行相应的 `up`。既有库使用相应的 `up` 移除旧异步协议字段和触发器，保留任务、AI 对象及回执。支持的既有版本见 README。
 
 ```bash
 ./deploy/local-run.sh migrate up        # 业务库；还支持 down-one、version

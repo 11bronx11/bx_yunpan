@@ -31,13 +31,14 @@ type Command struct {
 
 type job struct {
 	ID, ObjectID                                                       uuid.UUID
-	OwnerID, FileID                                                    *uuid.UUID
+	OwnerID, FileID, BuildJobID                                        *uuid.UUID
 	ContentGeneration                                                  int64
 	Status, RequestDigest                                              string
 	Progress                                                           int
 	ErrorCode, ErrorMessage                                            *string
 	RequestedTargets, PlanInput, CapabilityOutcomes, ResultVersionRefs datatypes.JSON
 	CreatedAt, UpdatedAt                                               time.Time
+	SharedBuild                                                        bool `gorm:"->;-:migration"`
 }
 
 func (job) TableName() string { return "ai_jobs" }
@@ -112,7 +113,7 @@ func (c *Command) accept(ctx context.Context, g aiprotocol.ObjectProcessingGrant
 			if prior.RequestDigest != digest {
 				return status.Error(codes.AlreadyExists, "ai.idempotency_conflict")
 			}
-			result = acceptance(prior, "existing_job")
+			result = manualAcceptance(prior, "existing_job")
 			return nil
 		}
 		profile := c.Planner.Profile
@@ -158,45 +159,12 @@ func (c *Command) accept(ctx context.Context, g aiprotocol.ObjectProcessingGrant
 		if o.ContentHash != g.ContentHash || o.Size != g.Size {
 			return status.Error(codes.AlreadyExists, "object identity conflict")
 		}
-		if automatic {
-			if prior.ID != uuid.Nil && prior.RequestDigest != digest {
-				return status.Error(codes.AlreadyExists, "automatic request identity conflict")
-			}
-			if prior.ID != uuid.Nil && prior.Status != "succeeded" {
-				result = acceptance(prior, "existing_job")
-				return nil
-			}
-			var active job
-			q := tx.Where("object_id=? AND content_generation=? AND status IN ('pending','running','planning')", g.ObjectID, g.ContentGeneration).
-				Order("created_at DESC,id").Limit(1).Find(&active)
-			if q.Error != nil {
-				return q.Error
-			}
-			if q.RowsAffected == 1 {
-				result = acceptance(active, "existing_job")
-				return nil
-			}
-			compatible, err := compatibleResult(tx, o, profile)
-			if err != nil {
-				return err
-			}
-			if compatible {
-				result.Disposition = "existing_result"
-				return nil
-			}
+		if automatic && prior.ID != uuid.Nil && prior.RequestDigest != digest {
+			return status.Error(codes.AlreadyExists, "automatic request identity conflict")
 		}
 		jobID := g.RequestID
-		if automatic && prior.ID != uuid.Nil {
+		if automatic && prior.Status == "succeeded" {
 			jobID = uuid.NewSHA1(g.RequestID, []byte(profile.Digest()))
-			var sameProfile job
-			q := tx.Where("id=?", jobID).Find(&sameProfile)
-			if q.Error != nil {
-				return q.Error
-			}
-			if q.RowsAffected == 1 {
-				result = acceptance(sameProfile, "existing_job")
-				return nil
-			}
 		}
 		j := job{ID: jobID, ObjectID: g.ObjectID, ContentGeneration: g.ContentGeneration, Status: "planning",
 			RequestDigest: digest, RequestedTargets: jsonValue(effective), CapabilityOutcomes: jsonValue(map[string]string{}),
@@ -214,17 +182,20 @@ func (c *Command) accept(ctx context.Context, g aiprotocol.ObjectProcessingGrant
 			TargetEpoch: max(1, c.Planner.TargetEpoch), TargetNamespace: c.Planner.TargetNamespace,
 			ProjectionBackends: c.Planner.ProjectionBackends,
 		}
-		j.PlanInput = jsonValue(savedPlan{Input: input, Deadline: time.Unix(g.Deadline, 0).UTC()})
-		if err := tx.Create(&j).Error; err != nil {
-			return err
-		}
-		if err := planJob(tx, &j, o, input, time.Unix(g.Deadline, 0).UTC()); err != nil {
-			return err
-		}
-		result = acceptance(j, "accepted")
-		return nil
+		saved := savedPlan{Input: input, Deadline: time.Unix(g.Deadline, 0).UTC()}
+		result, err = admitBuild(tx, &j, o, saved, true)
+		return err
 	})
 	return result, err
+}
+
+func manualAcceptance(j job, disposition string) *pbv2.Acceptance {
+	result := acceptance(j, disposition)
+	if result.State != "running" {
+		// Submission starts the existing poller, including for already completed requests.
+		result.State = "pending"
+	}
+	return result
 }
 
 func acceptance(j job, disposition string) *pbv2.Acceptance {
@@ -240,21 +211,4 @@ func wants(targets []string, target string) bool { return slices.Contains(target
 
 func stageKey(kind string) string {
 	return strings.TrimPrefix(kind, "ai.")
-}
-
-func compatibleResult(tx *gorm.DB, o Object, profile aiprotocol.Profile) (bool, error) {
-	if o.ActiveContentVersionID == nil || profile.EnableVectors && o.ActiveEmbeddingSetID == nil || profile.EnableSummary && o.ActiveSummaryID == nil {
-		return false, nil
-	}
-	compatible, err := sourceCompatible(tx, o, profile)
-	if err != nil || !compatible {
-		return compatible, err
-	}
-	err = tx.Raw(`SELECT EXISTS (SELECT 1 FROM ai_content_versions WHERE id=? AND source_id=? AND chunker_version=? AND retired_at IS NULL)
- AND (NOT ? OR EXISTS (SELECT 1 FROM ai_embedding_sets WHERE id=? AND content_version_id=? AND provider=? AND model=? AND revision=? AND dimension=? AND retired_at IS NULL))
- AND (NOT ? OR EXISTS (SELECT 1 FROM ai_summaries WHERE id=? AND source_id=? AND provider=? AND chat_model=? AND revision=? AND prompt_version=? AND retired_at IS NULL))`,
-		o.ActiveContentVersionID, o.ActiveSourceID, profile.Chunker, profile.EnableVectors, o.ActiveEmbeddingSetID, o.ActiveContentVersionID,
-		profile.EmbeddingProvider, profile.EmbeddingModel, profile.EmbeddingRevision, profile.Dimension, profile.EnableSummary,
-		o.ActiveSummaryID, o.ActiveSourceID, profile.SummaryProvider, profile.SummaryModel, profile.SummaryRevision, profile.Prompt).Scan(&compatible).Error
-	return compatible, err
 }

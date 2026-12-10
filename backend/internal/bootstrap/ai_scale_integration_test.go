@@ -111,10 +111,22 @@ func runAIScaleChecks(t *testing.T, ctx context.Context, cfg config.Config, cont
 		var ready int64
 		return aidb.Table("ai_objects").Where("active_content_version_id IS NOT NULL AND active_embedding_set_id IS NOT NULL AND active_summary_id IS NOT NULL").Count(&ready).Error == nil && ready == 7 // includes the source-code MIME fixture
 	})
+	await("initial builds finished before testing new work", func() bool {
+		var active int64
+		return aidb.Table("ai_jobs").Where("status IN ('planning','pending','running')").Count(&active).Error == nil && active == 0
+	})
+	if err := aidb.Exec("UPDATE ai_commit_receipts SET committed_at=clock_timestamp()-interval '61 seconds'").Error; err != nil {
+		t.Fatal(err)
+	}
 	var jobs []string
 	for _, file := range files {
 		job := request("POST", "/api/v1/files/"+file+"/ai/reprocess", map[string]any{"targets": []string{"text", "vectors", "summary"}}, 202)
-		jobs = append(jobs, job["job_id"].(string))
+		id := job["job_id"].(string)
+		var stages int64
+		if err := aidb.Table("ai_job_stages").Where("job_id=?", id).Count(&stages).Error; err != nil || stages == 0 {
+			t.Fatal("scale check requires a new rebuild", id, stages, err)
+		}
+		jobs = append(jobs, id)
 	}
 	// Withdraw one complete set while durable work is outstanding. Surviving
 	// consumers must finish it without resetting task identity or retry budgets.

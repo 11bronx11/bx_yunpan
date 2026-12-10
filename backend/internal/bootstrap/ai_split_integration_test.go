@@ -629,6 +629,10 @@ func TestAISplitRealDependencies(t *testing.T) {
 		t.Log("AI PG sockets cut: Core API and upload continued, no AI task was admitted, and manual backfill completed after reconnect")
 
 		stops["ai-summary-worker"]()
+		if err := aidb.Exec("UPDATE ai_commit_receipts SET committed_at=clock_timestamp()-interval '61 seconds' WHERE object_id=?",
+			isolatedEntry.ObjectID).Error; err != nil {
+			t.Fatal(err)
+		}
 		summaryJob := request("POST", "/api/v1/files/"+isolatedFile+"/ai/reprocess", map[string]any{"targets": []string{"summary"}}, 202)
 		summaryJobID := summaryJob["job_id"].(string)
 		var summaryTask asynccontrol.Task

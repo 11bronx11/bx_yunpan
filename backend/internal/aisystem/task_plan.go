@@ -2,19 +2,22 @@ package aisystem
 
 import (
 	"encoding/json"
-	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
-	"go.opentelemetry.io/otel"
 	"slices"
 	"time"
 
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
+	"github.com/11bronx11/bx_yunpan/backend/internal/outbox"
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
 	"gorm.io/gorm"
 )
 
 type savedPlan struct {
-	Input    aiprotocol.Input
-	Deadline time.Time
+	Input          aiprotocol.Input
+	Deadline       time.Time
+	FillMissing    bool              `json:",omitempty"`
+	ReusedVersions map[string]string `json:",omitempty"`
 }
 
 const (
@@ -26,18 +29,7 @@ const (
 	vectorProjectionKind = "ai.project.vector"
 )
 
-func planJob(tx *gorm.DB, j *job, object Object, in aiprotocol.Input, deadline time.Time) error {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return err
-	}
-	if object.TombstonedAt != nil || !deadline.After(now) {
-		code := "ai.build.authorization_expired"
-		if object.TombstonedAt != nil {
-			code = "ai.build.retired"
-		}
-		return tx.Model(j).Updates(map[string]any{"status": "failed", "progress": 100, "error_code": code}).Error
-	}
+func planJob(tx *gorm.DB, j *job, object Object, in aiprotocol.Input, deadline, now time.Time, versions map[string]buildVersion) error {
 	i := in.Intent
 	targets := i.Targets
 	plan := asynccontrol.TaskPlan{ID: j.ID, Version: 1, Deadline: deadline}
@@ -46,33 +38,13 @@ func planJob(tx *gorm.DB, j *job, object Object, in aiprotocol.Input, deadline t
 	if !projection && (explicitTextProjection || explicitVectorProjection) {
 		return markJobFailed(tx, j, "ai.capability_disabled")
 	}
-	// Freeze reusable inputs. Prefer the active source for targeted rebuilds.
-	// If a necessary input is already being built, keep this request in AI PG
-	// until the running plan publishes or stops.
+	// Freeze compatible published prerequisites for targeted builds.
 	i.Seqs = aiprotocol.Seqs{Source: object.DesiredSourceSeq, Text: object.DesiredTextSeq, Vector: object.DesiredVectorSeq, Summary: object.DesiredSummarySeq}
-	buildSource := wants(targets, "source") || object.ActiveSourceID == nil
-	if !buildSource {
-		compatible, err := sourceCompatible(tx, object, in.Profile)
-		if err != nil {
-			return err
-		}
-		buildSource = !compatible
-	}
+	buildSource := wants(targets, "source") || versions["source"].ID == uuid.Nil
 	buildText := buildSource || wants(targets, "text") ||
-		(object.ActiveContentVersionID == nil && (wants(targets, "vectors") || explicitTextProjection || explicitVectorProjection))
-	buildVector := in.Profile.EnableVectors && (buildText || wants(targets, "vectors") || (explicitVectorProjection && object.ActiveEmbeddingSetID == nil))
+		(versions["text"].ID == uuid.Nil && (wants(targets, "vectors") || explicitTextProjection || explicitVectorProjection))
+	buildVector := in.Profile.EnableVectors && (buildText || wants(targets, "vectors") || (explicitVectorProjection && versions["vectors"].ID == uuid.Nil))
 	buildSummary := in.Profile.EnableSummary && (buildSource || wants(targets, "summary"))
-	if !wants(targets, "source") && (object.ActiveSourceID == nil ||
-		buildSource && object.ActiveSourceID != nil || object.ActiveContentVersionID == nil && buildText ||
-		object.ActiveEmbeddingSetID == nil && explicitVectorProjection) {
-		var pending int64
-		if err := tx.Model(&job{}).Where("id<>? AND object_id=? AND content_generation=? AND status IN ('pending','running')", j.ID, j.ObjectID, j.ContentGeneration).Count(&pending).Error; err != nil {
-			return err
-		}
-		if pending != 0 {
-			return nil
-		}
-	}
 	if buildSource {
 		i.Seqs.Source++
 	} else {
@@ -208,20 +180,4 @@ func addPlan(tx *gorm.DB, plan asynccontrol.TaskPlan) error {
 
 func markJobFailed(tx *gorm.DB, j *job, code string) error {
 	return tx.Model(j).Updates(map[string]any{"status": "failed", "progress": 100, "error_code": code}).Error
-}
-
-func sourceCompatible(tx *gorm.DB, o Object, profile aiprotocol.Profile) (bool, error) {
-	if o.ActiveSourceID == nil {
-		return false, nil
-	}
-	q := tx.Table("ai_sources").Where("id=? AND object_id=? AND content_generation=? AND retired_at IS NULL",
-		*o.ActiveSourceID, o.ObjectID, o.ContentGeneration)
-	if aiprotocol.VisionImage(o.MediaType) {
-		q = q.Where("vision_model_version=?", profile.VisionModel)
-	} else {
-		q = q.Where("parser_profile_version=?", profile.Parser)
-	}
-	var count int64
-	err := q.Count(&count).Error
-	return count == 1, err
 }

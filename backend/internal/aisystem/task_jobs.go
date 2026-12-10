@@ -65,7 +65,24 @@ func (q *Query) GetJob(ctx context.Context, r *pbv2.GetJobRequest) (*pbv2.GetJob
 		return nil, err
 	}
 	out.ResultVersionRefs, err = decode[map[string]string](j.ResultVersionRefs)
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	for target := range out.CapabilityOutcomes {
+		if !wants(out.RequestedTargets, target) {
+			delete(out.CapabilityOutcomes, target)
+			delete(out.ResultVersionRefs, target)
+		}
+	}
+	if j.SharedBuild && (j.Status == "succeeded" || j.Status == "partial_success" || j.Status == "failed") {
+		out.Status = jobResultState(out.RequestedTargets, out.CapabilityOutcomes)
+		if out.Status == "succeeded" {
+			out.ErrorCode, out.ErrorMessage = "", ""
+		} else if out.ErrorCode == "" {
+			out.ErrorCode = "ai.reprocess_failed"
+		}
+	}
+	return out, nil
 }
 
 type jobStage struct {
@@ -116,10 +133,8 @@ func ReconcileJobs(ctx context.Context, db *gorm.DB, control *asynccontrol.Store
 				if err := tx.Take(&o, "object_id=? AND content_generation=?", j.ObjectID, j.ContentGeneration).Error; err != nil {
 					return err
 				}
-				if err := planJob(tx, &j, o, saved.Input, saved.Deadline); err != nil {
-					return err
-				}
-				return tx.Model(&j).Update("updated_at", gorm.Expr("clock_timestamp()")).Error
+				_, err = admitBuild(tx, &j, o, saved, false)
+				return err
 			}
 			return reconcileJob(tx, &j, byJob[j.ID])
 		}); err != nil {
@@ -158,7 +173,10 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 	if err != nil {
 		return err
 	}
-	done, success := 0, 0
+	for target, id := range saved.ReusedVersions {
+		results[target], refs[target] = asynccontrol.Succeeded, id
+	}
+	done := 0
 	failureCode := ""
 	for _, stage := range stages {
 		task := statuses[stage.TaskID]
@@ -183,14 +201,10 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 			}
 		}
 		done++
-		if wants(targets, stage.Target) {
-			results[stage.Target] = outcome
-			if outcome == asynccontrol.Succeeded {
-				success++
-				if stage.OutputID != nil && contentTask(task.Kind) {
-					refs[stage.Target] = stage.OutputID.String()
-				}
-			}
+		results[stage.Target] = outcome
+		delete(refs, stage.Target)
+		if outcome == asynccontrol.Succeeded && stage.OutputID != nil && contentTask(task.Kind) {
+			refs[stage.Target] = stage.OutputID.String()
 		}
 		if stage.Required && outcome != asynccontrol.Succeeded && reason != asynccontrol.PredecessorFailed &&
 			(failureCode == "" || failureCode == "ai.build."+asynccontrol.NoResult) {
@@ -204,19 +218,32 @@ func reconcileJob(tx *gorm.DB, j *job, tasks []asynccontrol.ChainTask) error {
 		state, progress = "running", min(99, done*100/len(stages))
 	}
 	if done == len(stages) && done > 0 {
-		state, progress = "succeeded", 100
-		switch {
-		case success < len(targets) && success > 0:
-			state, errorCode = "partial_success", failureCode
-		case success < len(targets):
-			state, errorCode = "failed", failureCode
-		}
-		if state != "succeeded" && failureCode == "" {
-			errorCode = "ai.reprocess_failed"
+		state, progress = jobResultState(targets, results), 100
+		if state != "succeeded" {
+			if failureCode == "" {
+				failureCode = "ai.reprocess_failed"
+			}
+			errorCode = failureCode
 		}
 	}
 	return tx.Model(j).Updates(map[string]any{"status": state, "progress": progress, "error_code": errorCode,
 		"capability_outcomes": jsonValue(results), "result_version_refs": jsonValue(refs)}).Error
+}
+
+func jobResultState(targets []string, outcomes map[string]string) string {
+	success := 0
+	for _, target := range targets {
+		if outcomes[target] == asynccontrol.Succeeded {
+			success++
+		}
+	}
+	if success == len(targets) {
+		return "succeeded"
+	}
+	if success != 0 {
+		return "partial_success"
+	}
+	return "failed"
 }
 
 func MaintainTaskPlans(ctx context.Context, db *gorm.DB, control *asynccontrol.Store, limit int, retention time.Duration) error {
