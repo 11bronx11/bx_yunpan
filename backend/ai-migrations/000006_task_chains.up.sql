@@ -69,9 +69,6 @@ BEGIN
         GRANT SELECT,INSERT,UPDATE,DELETE ON ai_jobs,ai_job_stages,ai_task_outbox,ai_retire_receipts TO yunpan_ai_commit;
         GRANT USAGE,SELECT ON SEQUENCE ai_task_outbox_seq_seq TO yunpan_ai_commit;
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='yunpan_ai_cache_source') THEN
-        GRANT SELECT ON ai_task_outbox TO yunpan_ai_cache_source;
-    END IF;
 END;
 $$;
 

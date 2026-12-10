@@ -23,10 +23,10 @@ if 'redis-coordination' in running:env.update(REDIS_COORDINATION_ADDR='redis-coo
 if running & {'ai-text-projector','ai-vector-projector'}:env['SEARCH_INDEX_ENABLED']='true'
 if 'elasticsearch' in running:env.update(SEARCH_WRITE_BACKENDS='es_qdrant',SEARCH_ES_ENDPOINT=env.get('SEARCH_ES_ENDPOINT') or 'http://elasticsearch:9200',SEARCH_QDRANT_ENDPOINT=env.get('SEARCH_QDRANT_ENDPOINT') or 'http://qdrant:6333')
 model=json.loads(subprocess.check_output(base+['config','--format','json'],env=env))
-required={'api','async-control','upload-worker','object-worker','media-worker','gc-worker','cache-worker'}
+required={'api','async-control','core-outbox-relay','upload-worker','object-worker','media-worker','gc-worker','cache-worker'}
 appenv=model['services']['api']['environment']
 if appenv.get('AI_ENABLED','true')=='true':
-    required.update({'core-internal','core-rpc-worker','ai-cache-worker','ai-command','ai-query','ai-content-worker','ai-embedding-worker','ai-summary-worker'})
+    required.update({'core-internal','core-rpc-worker','ai-outbox-relay','ai-cache-worker','ai-command','ai-query','ai-content-worker','ai-embedding-worker','ai-summary-worker'})
     if appenv.get('PARSER_REMOTE_ENABLED','true')=='true': required.add('parser-svc')
 if appenv.get('AI_ENABLED','true')=='true' and (appenv.get('SEARCH_INDEX_ENABLED')=='true' or 'elasticsearch' in running):
     if appenv.get('SEARCH_ES_ENDPOINT'):required.add('ai-text-projector')

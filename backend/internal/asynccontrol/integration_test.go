@@ -2,6 +2,8 @@ package asynccontrol
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,7 +83,7 @@ func schemaStore(t *testing.T, migrations string, direct bool) (*Store, *gorm.DB
 			t.Fatal(err)
 		}
 	}
-	if err := biz.Exec(`CREATE TABLE outbox_events(id uuid PRIMARY KEY,aggregate_id uuid NOT NULL,event_type text NOT NULL,payload jsonb NOT NULL,trace_context jsonb,aggregate_version bigint,event_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),seq bigserial,created_at timestamptz NOT NULL DEFAULT clock_timestamp()); CREATE INDEX ON outbox_events(event_xid,seq)`).Error; err != nil {
+	if err := biz.Exec(`CREATE TABLE outbox_events(id uuid PRIMARY KEY,aggregate_id uuid NOT NULL,event_type text NOT NULL,payload jsonb NOT NULL,task_plan jsonb,trace_context jsonb,aggregate_version bigint,event_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),seq bigserial,created_at timestamptz NOT NULL DEFAULT clock_timestamp()); CREATE INDEX ON outbox_events(event_xid,seq)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -294,10 +296,19 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 		t.Fatal(err)
 	}
 	defer a.Rollback()
-	insert := `INSERT INTO outbox_events(id,aggregate_id,event_type,payload) VALUES($1,$2,'test','{}')`
+	insert := func(tx *sql.Tx, id, aggregate uuid.UUID) (sql.Result, error) {
+		plan := testPlan()
+		plan.Nodes = plan.Nodes[:1]
+		body, err := json.Marshal(plan)
+		if err != nil {
+			return nil, err
+		}
+		return tx.ExecContext(ctx, `INSERT INTO outbox_events(id,aggregate_id,event_type,payload,task_plan)
+		    VALUES($1,$2,'test','{}',$3)`, id, aggregate, string(body))
+	}
 	aID, bID, cID := uuid.New(), uuid.New(), uuid.New()
 	aggregate := uuid.New()
-	if _, err = a.ExecContext(ctx, insert, aID, aggregate); err != nil {
+	if _, err = insert(a, aID, aggregate); err != nil {
 		t.Fatal(err)
 	}
 	connB, err := sqlBiz.Conn(ctx)
@@ -313,7 +324,7 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = b.ExecContext(ctx, insert, bID, aggregate); err != nil {
+	if _, err = insert(b, bID, aggregate); err != nil {
 		t.Fatal(err)
 	}
 	if err = b.Commit(); err != nil {
@@ -322,25 +333,32 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 	// Use this pinned connection for relay reads: one statement includes its xmin.
 	read := biz.Session(&gorm.Session{NewDB: true})
 	read.Statement.ConnPool = connB
-	relay := Relay{Control: s, Business: read, Source: "primary", Rows: 200, Bytes: 1 << 20, Plan: func(_ context.Context, e Event) ([]Spec, error) { return []Spec{spec("event:" + e.ID.String())}, nil }}
+	relay := Relay{Control: s, Business: read, Source: "primary", PlanDomain: EffectCore, Rows: 200, Bytes: 1 << 20}
+	step := relay.Step
+	if s.ProtocolVersion == 2 {
+		legacy := LegacyRelay{Relay: relay, Plan: func(_ context.Context, e Event) ([]Spec, error) {
+			return []Spec{spec("event:" + e.ID.String())}, nil
+		}}
+		step = legacy.Step
+	}
 	token, ok, err := s.AcquireModule(ctx, "relay", "one")
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if n, err := relay.Step(ctx, token); err != nil || n != 0 {
+	if n, err := step(ctx, token); err != nil || n != 0 {
 		t.Fatal("advanced beyond live xmin", n, err)
 	}
 	// Subtransaction insert uses the top-level xid; rolled back events disappear.
 	if _, err = a.ExecContext(ctx, "SAVEPOINT child"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.ExecContext(ctx, insert, cID, aggregate); err != nil {
+	if _, err = insert(a, cID, aggregate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.ExecContext(ctx, "SAVEPOINT discarded"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.ExecContext(ctx, insert, uuid.New(), aggregate); err != nil {
+	if _, err = insert(a, uuid.New(), aggregate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.ExecContext(ctx, "ROLLBACK TO discarded"); err != nil {
@@ -353,7 +371,7 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 	if err := s.DB.Exec(`CREATE FUNCTION reject_position() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$; CREATE TRIGGER reject_position BEFORE UPDATE ON relay_positions FOR EACH ROW EXECUTE FUNCTION reject_position()`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := relay.Step(ctx, token); err == nil {
+	if _, err := step(ctx, token); err == nil {
 		t.Fatal("injection failed")
 	}
 	var count int64
@@ -362,10 +380,10 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 		t.Fatal("partial takeover")
 	}
 	_ = s.DB.Exec("DROP TRIGGER reject_position ON relay_positions").Error
-	if n, err := relay.Step(ctx, token); err != nil || n != 3 {
+	if n, err := step(ctx, token); err != nil || n != 3 {
 		t.Fatal("events missed", n, err)
 	}
-	if n, err := relay.Step(ctx, token); err != nil || n != 0 {
+	if n, err := step(ctx, token); err != nil || n != 0 {
 		t.Fatal("duplicate read", n, err)
 	}
 	_ = s.DB.Model(&Task{}).Count(&count).Error
@@ -378,7 +396,7 @@ func testRelaySafeWatermarkAndAtomicTakeover(t *testing.T, s *Store, biz *gorm.D
 		t.Fatal("takeover", err)
 	}
 	_ = s.DB.Exec("UPDATE relay_positions SET last_xid='0',last_seq=0").Error
-	if _, err := relay.Step(ctx, token); err != ErrLost {
+	if _, err := step(ctx, token); err != ErrLost {
 		t.Fatal("stale relay advanced", err)
 	}
 }

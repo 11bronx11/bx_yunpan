@@ -12,7 +12,6 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"github.com/11bronx11/bx_yunpan/backend/internal/ai/pbv2"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aisystem"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asyncjobs"
@@ -68,25 +67,30 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 	if err := s.CheckSchema(ctx); err != nil {
 		return err
 	}
+	if role == "core-outbox-relay" || role == "ai-outbox-relay" {
+		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", SourceTable: "outbox_events",
+			PlanDomain: asynccontrol.EffectCore, Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes}
+		if role == "ai-outbox-relay" {
+			relay.Source, relay.SourceTable, relay.PlanDomain = "ai-task-primary", "ai_task_outbox", asynccontrol.EffectAI
+			relay.ModuleName = "relay:ai-task-primary"
+		}
+		closeMonitor, err := s.Monitor(ctx, cfg.Worker.MetricsAddr, cfg.App.InstanceID, deps.Read, nil, relay, logger)
+		if err != nil {
+			return err
+		}
+		defer closeMonitor()
+		return relay.Run(ctx, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
+	}
 	broker := asynccontrol.NewBroker(cfg.TaskQueue.URL, cfg.Async.BrokerPrefix)
 	defer broker.Close()
-	closeMonitor, err := s.Monitor(ctx, cfg.Worker.MetricsAddr, map[bool]string{true: "control:", false: "worker:"}[role == "async-control"]+cfg.App.InstanceID, deps.Read, broker, logger)
+	closeMonitor, err := s.Monitor(ctx, cfg.Worker.MetricsAddr, map[bool]string{true: "control:", false: "worker:"}[role == "async-control"]+cfg.App.InstanceID, deps.Read, broker, nil, logger)
 	if err != nil {
 		return err
 	}
 	defer closeMonitor()
 	switch role {
 	case "async-control":
-		planner := &asyncjobs.Planner{ProtocolVersion: s.ProtocolVersion,
-			Search: cfg.Search.Enabled, GCDelay: cfg.Outbox.GCDelay, OutputSafety: cfg.Async.OutputSafety}
-		relay := &asynccontrol.Relay{Control: s, Business: deps.Read, Source: "business-primary", PlanDomain: asynccontrol.EffectCore,
-			ReadTaskContext: true, Rows: cfg.Async.RelayRows, Bytes: cfg.Async.RelayBytes, Plan: planner.PlanOutbox}
 		return runAsyncGroup(ctx,
-			func(c context.Context) error { return runAICacheRelay(c, cfg, s, logger) },
-			func(c context.Context) error { return runAITaskRelay(c, cfg, s, logger) },
-			func(c context.Context) error {
-				return relay.Run(c, cfg.App.InstanceID, cfg.Async.PollMin, cfg.Async.PollMax, logger)
-			},
 			func(c context.Context) error { return s.RunScheduler(c, broker, cfg.App.InstanceID, logger) },
 			func(c context.Context) error { return s.RunDeadLetters(c, broker, logger) },
 			func(c context.Context) error {
@@ -104,13 +108,12 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 			},
 		)
 	case "core-rpc-worker":
-		conn, cleanup, err := internalClient(cfg, "ai-command-v2", cfg.AISplit.CommandTarget, cfg.AISplit.CommandToken)
+		notifier, cleanup, err := newIndexNotifier(cfg, deps.Read)
 		if err != nil {
 			return err
 		}
 		defer cleanup()
-		defer conn.Close()
-		worker := &asyncjobs.RPCWorker{Committer: &asyncjobs.Committer{Business: deps.Business, Control: s}, AI: pbv2.NewAICommandServiceClient(conn)}
+		worker := &asyncjobs.RPCWorker{Committer: &asyncjobs.Committer{Business: deps.Business, Control: s}, AI: notifier.Client, Index: notifier.EnsureIndex}
 		return s.RunDirectWorker(ctx, broker, "core-rpc", cfg.Async.Concurrency, worker, func(err error) bool {
 			return errors.Is(err, asynccontrol.ErrInvalid) || errors.Is(err, asynccontrol.ErrConflict)
 		}, logger)
@@ -131,16 +134,8 @@ func RunAsync(ctx context.Context, cfg config.Config, logger *slog.Logger, role 
 		}
 		objects := objectstore.NewService(deps.Business)
 		quota := identity.NewService(deps.Business, nil, nil, cfg.Identity.DefaultQuotaBytes)
-		uploads := upload.NewService(deps.Business, nil, nil, cfg.Storage.Bucket, drive.NewService(deps.Business), objects, quota, cfg.Upload)
+		uploads := upload.NewService(deps.Business, nil, nil, cfg.Storage.Bucket, drive.NewService(deps.Business), objects, quota, cfg.Upload).WithAIIndex(cfg.AI.Enabled)
 		applier := &asyncjobs.Committer{Business: deps.Business, Control: s, Upload: uploads, Objects: objects, Media: media.NewService(deps.Business, objects, nil, nil, cfg.Storage.Bucket, cfg.Storage.ReadURLTTL), GCDelay: cfg.Outbox.GCDelay}
-		if cfg.AI.Enabled && (role == "upload-worker" || role == "object-worker") {
-			notifier, cleanup, err := newIndexNotifier(cfg, deps.Read)
-			if err != nil {
-				return err
-			}
-			defer cleanup()
-			applier.IndexAfterCommit = indexAfterCommit(notifier, logger, nil)
-		}
 		computer := &asyncjobs.Computer{Control: s, Read: deps.Read, Storage: storage, OutputWriter: deps.Business, OutputSafety: cfg.Async.OutputSafety}
 		queue := map[string]string{"upload-worker": "upload", "object-worker": "object", "media-worker": "media", "gc-worker": "gc"}[role]
 		direct := &asyncjobs.DirectWorker{Computer: computer, Committer: applier}

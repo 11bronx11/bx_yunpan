@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import uuid
 
 
 def main():
@@ -27,10 +26,11 @@ def main():
         inventory.append({"role": role, "name": c["Name"], "image": c["Image"], "nonempty_env_keys": nonempty})
         forbidden = []
         if role == "api":
-            forbidden = ["ASYNC_CONTROL_DSN", "RABBITMQ_URL", "AI_QUERY_DSN", "AI_COMPUTE_DSN", "AI_COMMIT_DSN", "AI_MIGRATION_DSN"]
+            forbidden = ["ASYNC_CONTROL_DSN", "RABBITMQ_URL", "AI_QUERY_DSN", "AI_COMMIT_DSN", "AI_MIGRATION_DSN"]
         elif role.startswith("ai-"):
             forbidden = ["POSTGRES_DSN", "POSTGRES_PRIMARY_DSN", "POSTGRES_READONLY_DSN", "AI_MIGRATION_DSN"]
-            if role == "ai-query": forbidden += ["ASYNC_CONTROL_DSN", "RABBITMQ_URL", "AI_COMMIT_DSN", "AI_COMPUTE_DSN"]
+            if role == "ai-query": forbidden += ["ASYNC_CONTROL_DSN", "RABBITMQ_URL", "AI_COMMIT_DSN"]
+            if role == "ai-outbox-relay": forbidden += ["RABBITMQ_URL", "AI_QUERY_DSN", "AI_COMMIT_DSN"]
         elif role == "parser-svc":
             forbidden = [k for k in nonempty if "DSN" in k or k == "RABBITMQ_URL"]
         if forbidden:
@@ -49,28 +49,21 @@ def main():
 
     sql("ai-postgres", "yunpan_ai_query", "SELECT * FROM ai_published_objects LIMIT 0", True, "A02", "query published view")
     for label, statement in {
-        "query staging SELECT": "SELECT * FROM ai_artifact_manifests LIMIT 0",
-        "query summary checkpoint SELECT": "SELECT * FROM ai_summary_checkpoints LIMIT 0",
+        "query receipt SELECT": "SELECT * FROM ai_commit_receipts LIMIT 0",
+        "query summary node SELECT": "SELECT * FROM ai_summary_nodes LIMIT 0",
         "query private base SELECT": "SELECT * FROM ai_objects LIMIT 0",
         "query base UPDATE": "UPDATE ai_objects SET desired_source_seq=desired_source_seq WHERE false",
         "query view UPDATE": "UPDATE ai_published_objects SET desired_source_seq=desired_source_seq WHERE false",
         "query DDL": "CREATE TABLE public.ai_deep_privilege_probe(id int)",
     }.items(): sql("ai-postgres", "yunpan_ai_query", statement, False, "A02", label)
-    aid, task, obj, output = [str(uuid.uuid4()) for _ in range(4)]
-    insert = f"INSERT INTO ai_artifact_manifests(artifact_id,task_id,generation,kind,input_digest,artifact_hash,typed_output_ref,row_count,byte_count,complete,data,object_id,content_generation) VALUES('{aid}','{task}',1,'ai.source.prepare','{'a'*64}','{'b'*64}','{output}',0,2,true,'{{}}','{obj}',1)"
-    sql("ai-postgres", "yunpan_ai_compute", insert, True, "A03", "compute insert staging")
-    sql("ai-postgres", "yunpan_ai_compute", "SELECT * FROM ai_published_objects LIMIT 0; SELECT * FROM ai_projection_catalog LIMIT 0", True, "A03", "compute published view/catalog")
-    sql("ai-postgres", "yunpan_ai_compute", "SELECT * FROM ai_summary_checkpoints LIMIT 0", True, "A03", "compute private summary checkpoints")
-    for label, statement in {
-        "compute staging SELECT": "SELECT * FROM ai_artifact_manifests LIMIT 0",
-        "compute staging UPDATE": "UPDATE ai_artifact_manifests SET complete=false WHERE false",
-        "compute staging DELETE": "DELETE FROM ai_artifact_manifests WHERE false",
-        "compute active UPDATE": "UPDATE ai_objects SET active_source_id=NULL WHERE false",
-        "compute receipt DELETE": "DELETE FROM ai_commit_receipts WHERE false",
-        "compute DDL": "CREATE TABLE public.ai_deep_privilege_probe(id int)",
-    }.items(): sql("ai-postgres", "yunpan_ai_compute", statement, False, "A03", label)
     sql("ai-postgres", "yunpan_ai_commit", "SELECT * FROM ai_commit_receipts LIMIT 0; UPDATE ai_objects SET desired_source_seq=desired_source_seq WHERE false", True, "A03", "background worker publication privileges")
-    sql("ai-postgres", "yunpan_ai_commit", insert, True, "A03", "background worker staging privileges")
+    sql("ai-postgres", "yunpan_ai_outbox", "SELECT * FROM ai_task_outbox LIMIT 0", True, "A03", "relay outbox SELECT")
+    for label, statement in {
+        "relay outbox UPDATE": "UPDATE ai_task_outbox SET payload=payload WHERE false",
+        "relay receipt SELECT": "SELECT * FROM ai_commit_receipts LIMIT 0",
+        "relay object SELECT": "SELECT * FROM ai_objects LIMIT 0",
+        "relay DDL": "CREATE TABLE public.ai_deep_privilege_probe(id int)",
+    }.items(): sql("ai-postgres", "yunpan_ai_outbox", statement, False, "A03", label)
     core = roles["core-internal"]
     from urllib.parse import urlparse
     core_env = dict(x.split("=", 1) for x in core["Config"]["Env"] if "=" in x)

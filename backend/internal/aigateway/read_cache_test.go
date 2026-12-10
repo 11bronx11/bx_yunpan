@@ -136,7 +136,8 @@ func TestOverviewIndependentPublicationAndWarmReadsWithoutSQLOrRPC(t *testing.T)
 		t.Fatal(err)
 	}
 	var event struct{ Payload json.RawMessage }
-	aiDB.Table("ai_cache_projection_outbox").Order("seq DESC").Take(&event)
+	aiDB.Table("ai_task_outbox").Select("payload->'nodes'->0->'input' AS payload").
+		Where("payload->'nodes'->0->>'kind'='cache.ai.version.publish'").Order("seq DESC").Take(&event)
 	var bundle readprotocol.Bundle
 	if err := json.Unmarshal(event.Payload, &bundle); err != nil {
 		t.Fatal(err)

@@ -48,8 +48,6 @@ type Output struct {
 	Error       string `json:"error,omitempty"`
 }
 type Decision struct {
-	Outcome             string
-	RescheduleAt        *time.Time
-	PublishedObjectID   uuid.UUID
-	PublishedGeneration int64
+	Outcome      string
+	RescheduleAt *time.Time
 }

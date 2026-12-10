@@ -12,7 +12,7 @@ path = Path(sys.argv[1])
 content = path.read_text()
 values = dict(re.findall(r'^([A-Z][A-Z0-9_]*)=(.*)$', content, re.M))
 updates = {}
-for key in ('AI_POSTGRES_PASSWORD','AI_QUERY_PASSWORD','AI_COMPUTE_PASSWORD','AI_COMMIT_PASSWORD','CORE_INTERNAL_SERVICE_TOKEN','AI_QUERY_SERVICE_TOKEN','AI_COMMAND_SERVICE_TOKEN','PARSER_SERVICE_TOKEN'):
+for key in ('AI_POSTGRES_PASSWORD','AI_QUERY_PASSWORD','AI_COMMIT_PASSWORD','CORE_INTERNAL_SERVICE_TOKEN','AI_QUERY_SERVICE_TOKEN','AI_COMMAND_SERVICE_TOKEN','PARSER_SERVICE_TOKEN'):
     if not values.get(key):
         updates[key] = secrets.token_hex(32)
 for prefix in ('AI_SCOPE','AI_PROCESSING'):

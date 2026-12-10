@@ -66,7 +66,39 @@ func taskID(semanticKey string) uuid.UUID {
 }
 
 func (s *Store) ensure(tx *gorm.DB, spec Spec, source string) (Task, error) {
-	return s.ensureTask(tx, spec, source, nil, false)
+	if s.ProtocolVersion != 3 {
+		return s.ensureTask(tx, spec, source, nil, false)
+	}
+	def, err := s.Registry.Validate(spec)
+	if err != nil {
+		return Task{}, err
+	}
+	domain := def.Target()
+	if domain == EffectNone {
+		domain = EffectCore
+	}
+	chain := singleChainID(spec.SemanticKey)
+	var now time.Time
+	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+		return Task{}, err
+	}
+	deadline := maxTime(now, spec.NotBefore).Add(def.Lifetime)
+	if !spec.Deadline.IsZero() && spec.Deadline.Before(deadline) {
+		deadline = spec.Deadline
+	}
+	digest, _, err := Digest(spec.Input)
+	if err != nil {
+		return Task{}, err
+	}
+	if err := tx.Exec(`INSERT INTO task_chains(id,domain,version,input_digest,deadline)
+	 VALUES(?,?,1,?,?) ON CONFLICT(id) DO NOTHING`, chain, domain, digest, deadline).Error; err != nil {
+		return Task{}, err
+	}
+	task, err := s.ensureTask(tx, spec, source, &chain, false)
+	if err == nil && s.Observe != nil {
+		err = s.Observe(tx, task)
+	}
+	return task, err
 }
 
 func (s *Store) ensureTask(tx *gorm.DB, spec Spec, source string, chain *uuid.UUID, waiting bool) (Task, error) {
@@ -135,11 +167,13 @@ func (s *Store) ensureTask(tx *gorm.DB, spec Spec, source string, chain *uuid.UU
 		return t, res.Error
 	}
 	if res.RowsAffected == 0 {
-		if chain != nil {
-			return t, ErrConflict
-		}
 		if err := tx.Where("semantic_key = ?", spec.SemanticKey).First(&t).Error; err != nil {
 			return t, err
+		}
+		if chain != nil && (t.ChainID == nil || *t.ChainID != *chain ||
+			t.InputDigest != digest || t.Kind != spec.Kind || t.ShardKey != spec.ShardKey ||
+			t.OwnerKey != spec.OwnerKey || t.ResourceKey != spec.ResourceKey) {
+			return t, ErrConflict
 		}
 		if t.InputDigest != digest || t.Kind != spec.Kind || t.ShardKey != spec.ShardKey {
 			return t, s.quarantine(tx, "input:"+spec.SemanticKey, &t.ID, "same semantic identity with different input", spec.Input)

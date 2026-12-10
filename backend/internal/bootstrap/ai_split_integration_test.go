@@ -127,7 +127,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 	}
 	esEndpoint, qdEndpoint := proxy("TEST_SEARCH_ES_ENDPOINT", &esFail, &esGate), proxy("TEST_SEARCH_QDRANT_ENDPOINT", &qdFail, &qdGate)
 	roleDSNs := map[string]string{}
-	for _, kind := range []string{"query", "commit", "cache_source", "cache_receipt"} {
+	for _, kind := range []string{"query", "commit", "outbox"} {
 		role := "ai_" + kind + "_" + suffix
 		password := uuid.NewString()
 		if err := aidb.Exec(fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s';GRANT USAGE ON SCHEMA %s, public TO %s", role, password, aiSchema, role)).Error; err != nil {
@@ -135,17 +135,8 @@ func TestAISplitRealDependencies(t *testing.T) {
 		}
 		// Cleanup runs after online pools close, before the fixture schema drops.
 		t.Cleanup(func() { _ = aidb.Exec("DROP OWNED BY " + role).Error; _ = aidb.Exec("DROP ROLE " + role).Error })
-		if kind == "cache_source" || kind == "cache_receipt" {
-			privileges, table := "SELECT", "ai_cache_projection_outbox"
-			if kind == "cache_source" {
-				if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_task_outbox TO %s", aiSchema, role)).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
-			if kind == "cache_receipt" {
-				privileges, table = "SELECT,INSERT", "cache_projection_receipts"
-			}
-			if err := aidb.Exec(fmt.Sprintf("GRANT %s ON %s.%s TO %s", privileges, aiSchema, table, role)).Error; err != nil {
+		if kind == "outbox" {
+			if err := aidb.Exec(fmt.Sprintf("GRANT SELECT ON %s.ai_task_outbox TO %s", aiSchema, role)).Error; err != nil {
 				t.Fatal(err)
 			}
 		} else if kind == "commit" {
@@ -181,9 +172,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		readerDSN.Host = businessFault.Address
 	}
 	t.Setenv("CORE_OUTBOX_DSN", readerDSN.String())
-	t.Setenv("AI_OUTBOX_DSN", roleDSNs["cache_source"])
-	t.Setenv("AI_CACHE_SOURCE_DSN", roleDSNs["cache_source"])
-	t.Setenv("AI_CACHE_RECEIPT_DSN", roleDSNs["cache_receipt"])
+	t.Setenv("AI_OUTBOX_DSN", roleDSNs["outbox"])
 	for key, value := range map[string]string{"POSTGRES_PRIMARY_DSN": bizDSN, "POSTGRES_READONLY_DSN": readerDSN.String(), "ASYNC_CONTROL_DSN": ctrlDSN, "RABBITMQ_URL": os.Getenv("TEST_RABBITMQ_URL"), "S3_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_PUBLIC_ENDPOINT": os.Getenv("TEST_MINIO_ENDPOINT"), "S3_ACCESS_KEY": os.Getenv("TEST_MINIO_ACCESS_KEY"), "S3_SECRET_KEY": os.Getenv("TEST_MINIO_SECRET_KEY"), "S3_BUCKET": "ai-split-" + suffix, "S3_PUBLIC_PATH_PREFIX": "", "AI_QUERY_DSN": roleDSNs["query"], "AI_COMMIT_DSN": roleDSNs["commit"], "AI_ENABLED": "true", "AI_PROVIDER": "fake", "AI_PROFILE_ID": "smoke-" + suffix, "AI_PROJECTION_NAMESPACE": "bx-ai-test-" + suffix, "AI_PROFILE_REVISION": "v1", "ETCD_ENABLED": "true", "ETCD_ENDPOINTS": os.Getenv("TEST_ETCD_ENDPOINT"), "PARSER_WORKER_DIR": "../../parser_worker", "PARSER_REMOTE_ENABLED": "true", "PARSER_SERVICE_TOKEN": uuid.NewString(), "CORE_INTERNAL_SERVICE_TOKEN": uuid.NewString(), "AI_QUERY_SERVICE_TOKEN": uuid.NewString(), "CACHE_ENABLED": "false", "AI_RATE_LIMIT_ENABLED": "false", "POSTGRES_MAX_OPEN_CONNS": "2", "POSTGRES_MAX_IDLE_CONNS": "1", "ASYNC_CONTROL_MAX_OPEN_CONNS": "2", "ASYNC_CONTROL_CRITICAL_CONNS": "1", "ASYNC_WORKER_CONCURRENCY": "1", "ASYNC_BROKER_PREFIX": "bx.ai.test." + suffix, "ASYNC_RETRY_BASE": "100ms", "ASYNC_RETRY_CAP": "1s", "SEARCH_READ_BACKEND": "es_qdrant", "SEARCH_WRITE_BACKENDS": "postgres,es_qdrant", "SEARCH_ES_ENDPOINT": esEndpoint, "SEARCH_QDRANT_ENDPOINT": qdEndpoint, "AI_EMBEDDING_REVISION": "config-v1", "AI_SUMMARY_REVISION": "config-v1", "AI_SUMMARY_PROMPT_VERSION": "overview-v1"} {
 		t.Setenv(key, value)
 	}
@@ -330,7 +319,7 @@ func TestAISplitRealDependencies(t *testing.T) {
 		role := r
 		stops[role] = start(role, func(c context.Context, v config.Config, l *slog.Logger) error { return RunAISplit(c, v, l, role) })
 	}
-	for _, r := range []string{"async-control", "upload-worker", "object-worker", "media-worker", "gc-worker"} {
+	for _, r := range []string{"async-control", "core-outbox-relay", "ai-outbox-relay", "upload-worker", "object-worker", "media-worker", "gc-worker"} {
 		role := r
 		start(role, func(c context.Context, v config.Config, l *slog.Logger) error { return RunAsync(c, v, l, role) })
 	}

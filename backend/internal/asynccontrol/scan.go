@@ -54,6 +54,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 				AND attname='reroute_pending' AND NOT attisdropped)
 		AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
 			AND attname='protocol_version' AND NOT attisdropped)
+		AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('tasks')
+			AND attname='chain_id' AND attnotnull AND NOT attisdropped)
 		AND to_regclass('task_chains') IS NOT NULL`).Scan(&ready).Error
 	if err != nil {
 		return err

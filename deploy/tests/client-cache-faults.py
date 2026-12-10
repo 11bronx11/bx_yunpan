@@ -154,7 +154,7 @@ try:
     else:
         raise AssertionError("cache projection did not recover after resume")
     task_id = status.split("|")[0]
-    receipt = sql("POSTGRES_PRIMARY_DSN", f"SELECT source||'|'||outcome FROM cache_projection_receipts WHERE task_id='{task_id}';")
+    receipt = sql("POSTGRES_PRIMARY_DSN", f"SELECT 'core|'||outcome FROM core_cache_receipts WHERE task_id='{task_id}';")
     assert receipt == "core|succeeded", receipt
     pg_revision = sql("POSTGRES_PRIMARY_DSN", f"SELECT children_revision FROM folder_read_versions WHERE folder_id='{folder}';")
     current = warm(path); projected = json.loads(redis("GET", key))

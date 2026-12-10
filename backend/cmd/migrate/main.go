@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
@@ -47,6 +48,13 @@ func main() {
 		fail("usage: migrate [control|ai] [up|down-one|version]", nil)
 	}
 
+	if command == "up" && (lane == "business" || lane == "ai") {
+		configured, err := taskPlanDSN(dsn)
+		if err != nil {
+			fail("invalid migration database URL", nil)
+		}
+		dsn = configured
+	}
 	migrator, err := openMigrator(source, dsn, command, lane)
 	if err != nil {
 		fail("create migrator", err)
@@ -75,6 +83,31 @@ func main() {
 		fail("run migration", err)
 	}
 	slog.Info("migration complete", "command", command)
+}
+
+func taskPlanDSN(dsn string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	settings := []struct {
+		name, env    string
+		defaultValue time.Duration
+	}{
+		{"bx.task_lifetime", "ASYNC_TASK_LIFETIME", 24 * time.Hour},
+		{"bx.output_safety", "ASYNC_OUTPUT_SAFETY", time.Hour},
+		{"bx.gc_delay", "OBJECT_GC_DELAY", 24 * time.Hour},
+	}
+	query := u.Query()
+	for _, setting := range settings {
+		value, err := time.ParseDuration(os.Getenv(setting.env))
+		if err != nil {
+			value = setting.defaultValue
+		}
+		query.Set(setting.name, fmt.Sprintf("%.6fs", value.Seconds()))
+	}
+	u.RawQuery = query.Encode()
+	return u.String(), nil
 }
 
 func openMigrator(source, dsn, command, lane string) (*migrate.Migrate, error) {
@@ -129,7 +162,7 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 	if m.lane != "business" {
 		return m.directBaseline(db, version)
 	}
-	const baselineVersion, legacyVersion, directVersion, latestVersion = 7, 39, 8, 9
+	const baselineVersion, legacyVersion, directVersion, latestVersion = 7, 39, 8, 11
 	var identity, media, legacy, latest bool
 	err = db.QueryRow(`
 		SELECT to_regclass(format('%I.user_quota_usage', current_schema())) IS NOT NULL,
@@ -162,7 +195,7 @@ func (m *baselineMigrations) Version() (int, bool, error) {
 }
 
 func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool, error) {
-	baselineVersion, legacyVersion, directVersion, latestVersion := 3, 7, 4, 6
+	baselineVersion, legacyVersion, directVersion, latestVersion := 3, 7, 4, 7
 	latestMarker := `to_regclass(format('%I.task_chains', current_schema())) IS NOT NULL`
 	baselineMarker := `to_regclass(format('%I.control_settings', current_schema())) IS NULL
 		OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass(format('%I.control_settings', current_schema()))
@@ -171,7 +204,7 @@ func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool,
 		WHERE attrelid=to_regclass(format('%I.ai_job_task_links', current_schema()))
 		  AND attname='completion_refs' AND NOT attisdropped)`
 	if m.lane == "ai" {
-		baselineVersion, legacyVersion, directVersion, latestVersion = 5, 13, 6, 6
+		baselineVersion, legacyVersion, directVersion, latestVersion = 5, 13, 6, 7
 		latestMarker = `to_regclass(format('%I.ai_task_outbox', current_schema())) IS NOT NULL`
 		baselineMarker = `to_regclass(format('%I.ai_migration_runs', current_schema())) IS NULL`
 		finalMarker = `to_regclass(format('%I.ai_summary_nodes', current_schema())) IS NOT NULL
@@ -194,7 +227,7 @@ func (m *baselineMigrations) directBaseline(db *sql.DB, version int) (int, bool,
 	if err := alignSchema(db, m.lane); err != nil {
 		return version, false, err
 	}
-	if version == legacyVersion {
+	if version == legacyVersion && !latest {
 		if err := m.SetVersion(baselineVersion, false); err != nil {
 			return version, false, err
 		}

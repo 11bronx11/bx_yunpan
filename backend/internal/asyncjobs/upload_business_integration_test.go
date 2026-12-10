@@ -577,13 +577,13 @@ func TestExpiryScanPublishesThroughOutbox(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	relay := asynccontrol.Relay{Control: control, Business: business, Source: "business-primary", ReadTaskContext: true,
-		PlanDomain: asynccontrol.EffectCore, Rows: 100, Bytes: 1 << 20, Plan: (&Planner{ProtocolVersion: 3}).PlanOutbox}
+	relay := asynccontrol.Relay{Control: control, Business: business, Source: "business-primary",
+		PlanDomain: asynccontrol.EffectCore, Rows: 100, Bytes: 1 << 20}
 	if n, err := relay.Step(ctx, token); err != nil || n == 0 {
 		t.Fatal(n, err)
 	}
 	task, ok, err := control.Reserve(ctx, "core-command")
-	if err != nil || !ok || task.SemanticKey != "upload.expire:"+s.ID.String() {
+	if err != nil || !ok || task.SemanticKey != "upload.expire:"+s.ID.String() || task.ChainID == nil {
 		t.Fatal(task.Kind, ok, err)
 	}
 	task, ok, err = control.Claim(ctx, task.Notice())

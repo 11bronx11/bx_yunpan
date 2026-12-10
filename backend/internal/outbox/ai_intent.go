@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/11bronx11/bx_yunpan/backend/internal/aiprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/asynccontrol"
+	"github.com/11bronx11/bx_yunpan/backend/internal/asyncprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/eventcontract"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -74,24 +75,38 @@ func AddRetirementTask(tx *gorm.DB, event uuid.UUID, tomb aiprotocol.Tombstone) 
 	if event == uuid.Nil || tomb.Validate() != nil {
 		return asynccontrol.ErrInvalid
 	}
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+	planID := uuid.NewSHA1(event, []byte("core-retirement-task"))
+	resource := fmt.Sprintf("object:%s:%d", tomb.ObjectID, tomb.ContentGeneration)
+	return addAICommandPlan(tx, planID, tomb.ObjectID, tomb.LifecycleRevision, "retire", asynccontrol.CoreRetireTask, resource,
+		aiprotocol.Retirement{EventID: event, Tombstone: tomb})
+}
+
+func AddIndexTask(tx *gorm.DB, entryID, objectID uuid.UUID, generation int64) error {
+	resource := fmt.Sprintf("object:%s:%d", objectID, generation)
+	// A newly added reference can trigger indexing again if an earlier request
+	// was superseded. AI still deduplicates the accepted object generation.
+	return addAICommandPlan(tx, uuid.NewSHA1(entryID, []byte("core-index-task")), objectID, 1,
+		"index", asynccontrol.CoreIndexTask, resource,
+		asyncprotocol.Input{ObjectID: objectID, ContentGeneration: generation})
+}
+
+func addAICommandPlan(tx *gorm.DB, id, object uuid.UUID, revision int64, key, kind, resource string, input any) error {
+	var deadline time.Time
+	if err := tx.Raw(`SELECT clock_timestamp()+COALESCE(NULLIF(current_setting('bx.task_lifetime',true),'')::interval, interval '24 hours')`).Scan(&deadline).Error; err != nil {
 		return err
 	}
-	resource := fmt.Sprintf("object:%s:%d", tomb.ObjectID, tomb.ContentGeneration)
-	in := aiprotocol.Retirement{EventID: event, Tombstone: tomb}
-	raw, err := json.Marshal(in)
+	raw, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
-	plan := asynccontrol.TaskPlan{ID: uuid.NewSHA1(event, []byte("core-retirement-task")), Version: 1, Deadline: now.UTC().Add(24 * time.Hour),
-		Nodes: []asynccontrol.PlanNode{{Key: "retire", Kind: asynccontrol.CoreRetireTask, ResourceKey: resource, ShardKey: resource, Input: raw}}}
+	plan := asynccontrol.TaskPlan{ID: id, Version: 1, Deadline: deadline.UTC(),
+		Nodes: []asynccontrol.PlanNode{{Key: key, Kind: kind, ResourceKey: resource, ShardKey: resource, Input: raw}}}
 	body, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
 	q := tx.Exec(`INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,event_version,aggregate_version,producer,payload)
- VALUES(?,'file_object',?,?,1,?,'core',?::jsonb) ON CONFLICT(id) DO NOTHING`, plan.ID, tomb.ObjectID, asynccontrol.TaskPlanEvent, tomb.LifecycleRevision, string(body))
+ VALUES(?,'file_object',?,?,1,?,'core',?::jsonb) ON CONFLICT(id) DO NOTHING`, plan.ID, object, asynccontrol.TaskPlanEvent, revision, string(body))
 	if q.Error != nil || q.RowsAffected == 1 {
 		return q.Error
 	}

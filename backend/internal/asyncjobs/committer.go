@@ -31,8 +31,7 @@ type Committer struct {
 	CommitTimeout time.Duration
 	Auxiliary     func(*gorm.DB, asynccontrol.Task, asyncprotocol.Input, asyncprotocol.Output) (asyncprotocol.Decision, error)
 	// Test-only injection at the real crash window, after the business commit.
-	AfterCommit      func() error
-	IndexAfterCommit func(context.Context, uuid.UUID, int64)
+	AfterCommit func() error
 }
 type commitIdentity struct {
 	ID                  uuid.UUID

@@ -498,7 +498,7 @@ func (c Config) Validate() error {
 		return c.validateAISplit()
 	}
 	switch c.Role {
-	case "cache-worker", "async-control", "core-rpc-worker", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
+	case "cache-worker", "async-control", "core-outbox-relay", "ai-outbox-relay", "core-rpc-worker", "committer", "gc-worker", "upload-worker", "object-worker", "media-worker", "worker", "maintenance-worker", "outbox-relay", "async-import", "async-admin":
 		return c.validateAsync()
 	case "aisvc", "search-indexer":
 		if c.Role != "aisvc" || c.AIService.Role != "query" {

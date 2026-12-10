@@ -5,9 +5,9 @@ deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=$(cd -- "$deploy_dir/.." && pwd)
 
 case "${1:-}" in
-  api|cache-worker|ai-cache-worker|worker|aisvc|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-control|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
+  api|cache-worker|ai-cache-worker|worker|aisvc|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-control|core-outbox-relay|ai-outbox-relay|gc-worker|upload-worker|object-worker|media-worker|search-indexer|async-import|async-admin|cache-domain-admin|cache-reader-init|reader-init|ai-reader-init|migrate) target=$1; shift ;;
   *)
-    echo "Usage: ./deploy/local-run.sh {api|cache-worker|ai-cache-worker|async-control|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-import|async-admin|reader-init|ai-reader-init|migrate} [args...]" >&2
+    echo "Usage: ./deploy/local-run.sh {api|cache-worker|ai-cache-worker|async-control|core-outbox-relay|ai-outbox-relay|upload-worker|object-worker|media-worker|gc-worker|core-internal|ai-query|ai-command|core-rpc-worker|ai-content-worker|ai-embedding-worker|ai-summary-worker|ai-text-projector|ai-vector-projector|ai-migrate|parser-svc|async-import|async-admin|reader-init|ai-reader-init|migrate} [args...]" >&2
     exit 2
     ;;
 esac
@@ -31,6 +31,7 @@ if [[ -n "$task_metrics_addr" ]]; then
 elif [[ ${WORKER_METRICS_ADDR:-:8083} == :8083 ]]; then
   case "$target" in
     async-control|worker) metrics_port=18083 ;;
+    core-outbox-relay) metrics_port=18084 ;;
     upload-worker) metrics_port=18085 ;;
     object-worker) metrics_port=18086 ;;
     media-worker) metrics_port=18087 ;;
@@ -39,6 +40,7 @@ elif [[ ${WORKER_METRICS_ADDR:-:8083} == :8083 ]]; then
     ai-command) metrics_port=18102 ;;
     cache-worker) metrics_port=18100 ;;
     ai-cache-worker) metrics_port=18103 ;;
+    ai-outbox-relay) metrics_port=18104 ;;
     aisvc) metrics_port=18089 ;;
     parser-svc) metrics_port=18090 ;;
     search-indexer) metrics_port=18091 ;;
@@ -58,17 +60,24 @@ case "$target" in
     export APP_ROLE=cache-worker
     export ASYNC_CONTROL_DSN="${CORE_CACHE_CONTROL_DSN:-postgres://yunpan_core_cache_control:${CORE_CACHE_CONTROL_PASSWORD:-}@${infra_host}:${ASYNC_POSTGRES_PORT:-5433}/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}"
     export ASYNC_CONTROL_DSN="${ASYNC_CONTROL_DSN//@async-postgres:5432/@${infra_host}:${ASYNC_POSTGRES_PORT:-5433}}"
-    unset AI_CACHE_SOURCE_DSN AI_CACHE_RECEIPT_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_COMPUTE_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN AI_OUTBOX_DSN CORE_OUTBOX_DSN POSTGRES_PRIMARY_DSN POSTGRES_DSN
+    unset AI_QUERY_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN AI_OUTBOX_DSN CORE_OUTBOX_DSN POSTGRES_PRIMARY_DSN POSTGRES_DSN
     ;;
   ai-cache-worker)
     export APP_ROLE=ai-cache-worker
     export ASYNC_CONTROL_DSN="${AI_CACHE_CONTROL_DSN:-postgres://yunpan_ai_cache_control:${AI_CACHE_CONTROL_PASSWORD:-}@${infra_host}:${ASYNC_POSTGRES_PORT:-5433}/${ASYNC_POSTGRES_DB:-yunpan_control}?sslmode=disable}"
     export ASYNC_CONTROL_DSN="${ASYNC_CONTROL_DSN//@async-postgres:5432/@${infra_host}:${ASYNC_POSTGRES_PORT:-5433}}"
-    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN CORE_OUTBOX_DSN AI_OUTBOX_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_COMPUTE_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN
+    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN CORE_OUTBOX_DSN AI_OUTBOX_DSN AI_QUERY_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN
     target=cache-worker
     ;;
-  async-control|worker|outbox-relay)
-    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN AI_CACHE_SOURCE_DSN AI_CACHE_RECEIPT_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_COMPUTE_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN
+  core-outbox-relay)
+    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN AI_OUTBOX_DSN RABBITMQ_URL
+    ;;
+  ai-outbox-relay)
+    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN CORE_OUTBOX_DSN RABBITMQ_URL
+    ;;
+  async-control|worker)
+    unset CORE_OUTBOX_DSN AI_OUTBOX_DSN
+    unset POSTGRES_PRIMARY_DSN POSTGRES_DSN POSTGRES_READONLY_DSN CACHE_RECEIPT_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CONTROL_MIGRATION_DSN AI_INTENT_MIGRATION_DSN
     ;;
 esac
 cd "$root_dir/backend"

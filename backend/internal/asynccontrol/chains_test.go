@@ -70,7 +70,7 @@ func TestTaskPlanRelayAndDependencies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := business.Exec("INSERT INTO outbox_events(id,aggregate_id,event_type,payload) VALUES(?,?,?,?::jsonb)", uuid.New(), p.ID, TaskPlanEvent, string(body)).Error; err != nil {
+		if err := business.Exec("INSERT INTO outbox_events(id,aggregate_id,event_type,payload,task_plan) VALUES(?,?,?,?::jsonb,?::jsonb)", uuid.New(), p.ID, TaskPlanEvent, string(body), string(body)).Error; err != nil {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(5 * time.Second)

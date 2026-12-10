@@ -39,18 +39,24 @@ func loadAsync() Async {
 
 func (c Config) validateAsync() error {
 	a := c.Async
-	if c.Role == "core-rpc-worker" || c.AI.Enabled && (c.Role == "upload-worker" || c.Role == "object-worker") {
+	if c.Role == "core-rpc-worker" {
 		if c.AISplit.CommandToken == "" || c.AISplit.CommandTarget == "" {
 			return errors.New("AI command service identity and target required")
 		}
-	}
-	if c.Role == "async-control" || c.Role == "worker" || c.Role == "outbox-relay" {
-		if a.CoreOutboxDSN == "" || c.AI.Enabled && a.AIOutboxDSN == "" {
-			return errors.New("explicit Core and enabled AI outbox reader DSNs are required")
+		if c.AISplit.ProcessingSigningSeed == "" {
+			return errors.New("AI_PROCESSING_SIGNING_SEED is required for core-rpc-worker")
 		}
 	}
-	if c.Role == "ai-cache-worker" && (c.Redis.CacheAddr == "" || c.ReadCache.AISourceDSN == "" || c.ReadCache.AIReceiptDSN == "") {
-		return errors.New("AI cache worker requires Redis and AI cache source and receipt DSNs")
+	if c.Role == "core-outbox-relay" || c.Role == "outbox-relay" {
+		if a.CoreOutboxDSN == "" {
+			return errors.New("CORE_OUTBOX_DSN is required for the Core relay")
+		}
+	}
+	if c.Role == "ai-outbox-relay" && a.AIOutboxDSN == "" {
+		return errors.New("AI_OUTBOX_DSN is required for the AI relay")
+	}
+	if c.Role == "ai-cache-worker" && (c.Redis.CacheAddr == "" || c.AISplit.CommitDSN == "") {
+		return errors.New("AI cache worker requires Redis and AI_COMMIT_DSN")
 	}
 	if c.Role == "cache-worker" && (c.Redis.CacheAddr == "" || c.ReadCache.CoreReceiptDSN == "") {
 		return errors.New("cache-worker requires cache Redis and receipt writer DSN")
@@ -69,7 +75,7 @@ func (c Config) validateAsync() error {
 	if a.ControlDSN == a.BusinessReadDSN || a.ControlDSN == c.Postgres.PrimaryDSN {
 		return errors.New("control database must be independent of business database")
 	}
-	if c.TaskQueue.URL == "" {
+	if c.Role != "core-outbox-relay" && c.Role != "ai-outbox-relay" && c.Role != "outbox-relay" && c.TaskQueue.URL == "" {
 		return errors.New("RABBITMQ_URL is required for async roles")
 	}
 	if a.MaxAttempts < 1 || a.MaxDispatches < 1 || a.StagingDays < 1 || a.TaskLifetime <= 0 || time.Duration(a.StagingDays)*24*time.Hour <= c.Upload.SessionTTL+a.TaskLifetime+a.CommitWindow+a.OutputSafety {
@@ -87,7 +93,7 @@ func (c Config) validateAsync() error {
 
 func asyncBusinessReader(role string) bool {
 	switch role {
-	case "async-control", "worker", "outbox-relay", "cache-worker", "ai-cache-worker":
+	case "async-control", "worker", "outbox-relay", "core-outbox-relay", "ai-outbox-relay", "cache-worker", "ai-cache-worker":
 		return false
 	}
 	return true

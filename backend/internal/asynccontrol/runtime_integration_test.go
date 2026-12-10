@@ -123,7 +123,7 @@ func TestHealthSeparatesLiveFromDependencyReadiness(t *testing.T) {
 	}
 	addr := listener.Addr().String()
 	listener.Close()
-	stop, err := s.Monitor(context.Background(), addr, "control:health-test", biz, b, slog.Default())
+	stop, err := s.Monitor(context.Background(), addr, "control:health-test", biz, b, &Relay{Control: s, Business: biz, Source: "business-primary"}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

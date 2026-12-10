@@ -46,60 +46,76 @@ func OpenAsync(ctx context.Context, cfg config.Config, role string) (*AsyncSet, 
 	if a.Control, err = open(cfg.Async.ControlDSN, cfg.Async.ControlMaxOpen, cfg.Async.ControlMaxIdle); err != nil {
 		return fail(err)
 	}
-	if a.Critical, err = open(cfg.Async.ControlDSN, cfg.Async.CriticalMaxOpen, 1); err != nil {
-		return fail(err)
+	if role != "core-outbox-relay" && role != "ai-outbox-relay" {
+		if a.Critical, err = open(cfg.Async.ControlDSN, cfg.Async.CriticalMaxOpen, 1); err != nil {
+			return fail(err)
+		}
+	}
+	if role == "async-control" {
+		return a, nil
 	}
 	sourceDSN := cfg.Async.BusinessReadDSN
 	switch role {
-	case "async-control":
+	case "core-outbox-relay":
 		sourceDSN = cfg.Async.CoreOutboxDSN
+	case "ai-outbox-relay":
+		sourceDSN = cfg.Async.AIOutboxDSN
 	case "cache-worker":
 		sourceDSN = cfg.ReadCache.CoreReceiptDSN
 	case "ai-cache-worker":
-		sourceDSN = cfg.ReadCache.AISourceDSN
+		db, pool, err := OpenAI(ctx, cfg, role)
+		if err != nil {
+			return fail(err)
+		}
+		a.Read, a.Business = db, db
+		a.close = append(a.close, func() { _ = pool.Close() })
 	}
-	readDSN, err := readOnlyDSN(sourceDSN)
-	if err != nil {
-		return fail(err)
-	}
-	if a.Read, err = open(readDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency)), 2); err != nil {
-		return fail(err)
+	if a.Read == nil {
+		readDSN, err := readOnlyDSN(sourceDSN)
+		if err != nil {
+			return fail(err)
+		}
+		if a.Read, err = open(readDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency)), 2); err != nil {
+			return fail(err)
+		}
 	}
 	var writable bool
-	if role != "async-control" && role != "ai-cache-worker" {
+	switch role {
+	case "core-outbox-relay", "ai-outbox-relay":
+		query := "SELECT task_plan FROM outbox_events LIMIT 0"
+		if role == "ai-outbox-relay" {
+			query = "SELECT payload FROM ai_task_outbox LIMIT 0"
+		}
+		if err := a.Read.Exec(query).Error; err != nil {
+			return fail(err)
+		}
+	case "ai-cache-worker":
+	default:
 		if err := a.Read.Raw("SELECT has_table_privilege(current_user,'file_entries','INSERT,UPDATE,DELETE') OR has_table_privilege(current_user,'upload_sessions','INSERT,UPDATE,DELETE')").Scan(&writable).Error; err != nil {
 			return fail(err)
 		}
 		if writable {
 			return fail(errors.New("POSTGRES_READONLY_DSN role must not have business write privileges"))
 		}
-	} else if role == "async-control" {
-		rows, err := a.Read.Raw("SELECT task_context FROM outbox_events LIMIT 0").Rows()
-		if err != nil {
-			return fail(err)
-		}
-		_ = rows.Close()
 	}
-	var controlIdentity, businessIdentity string
+	var controlIdentity, sourceIdentity string
 	identity := `SELECT current_database()||':'||COALESCE(inet_server_addr()::text,'local')||':'||COALESCE(inet_server_port()::text,'local')`
 	// Connections must name distinct databases even on the same cluster. Deploy
-	// supports separate hosts; the readonly DSN must point to the business primary.
+	// supports separate hosts; the readonly DSN must point to the source primary.
 	if err := a.Control.Raw(identity).Scan(&controlIdentity).Error; err != nil {
 		return fail(err)
 	}
-	if err := a.Read.Raw(identity).Scan(&businessIdentity).Error; err != nil {
+	if err := a.Read.Raw(identity).Scan(&sourceIdentity).Error; err != nil {
 		return fail(err)
 	}
-	if controlIdentity == businessIdentity {
-		return fail(errors.New("business and control pools resolve to the same database"))
+	if controlIdentity == sourceIdentity {
+		return fail(errors.New("source and control pools resolve to the same database"))
 	}
-	if role == "cache-worker" || role == "ai-cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" || role == "core-rpc-worker" {
+	if role == "cache-worker" || role == "upload-worker" || role == "object-worker" || role == "media-worker" || role == "gc-worker" || role == "core-rpc-worker" {
 		writerDSN := cfg.Postgres.PrimaryDSN
 		switch role {
 		case "cache-worker":
 			writerDSN = cfg.ReadCache.CoreReceiptDSN
-		case "ai-cache-worker":
-			writerDSN = cfg.ReadCache.AIReceiptDSN
 		}
 		if a.Business, err = open(writerDSN, min(cfg.Postgres.MaxOpenConns, max(2, cfg.Async.Concurrency+1)), cfg.Postgres.MaxIdleConns); err != nil {
 			return fail(err)

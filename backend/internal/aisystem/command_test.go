@@ -79,11 +79,15 @@ func TestTaskChainCommandReplayAndTombstone(t *testing.T) {
 	if _, err = cmd.Reprocess(ctx, rebuild); status.Code(err) != codes.AlreadyExists {
 		t.Fatal(err)
 	}
-	var jobs, plans int64
+	var jobs, plans, cachePlans int64
 	if err := db.Model(&job{}).Count(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Table("ai_task_outbox").Count(&plans).Error; err != nil || jobs != 1 || plans != 3 {
+	if err := db.Table("ai_task_outbox").Count(&plans).Error; err != nil || jobs != 1 || plans != 5 {
 		t.Fatal(jobs, plans, err)
+	}
+	if err := db.Table("ai_task_outbox").Where("payload->'nodes'->0->>'kind'='cache.ai.version.publish'").
+		Count(&cachePlans).Error; err != nil || cachePlans != 2 {
+		t.Fatal(cachePlans, err)
 	}
 }

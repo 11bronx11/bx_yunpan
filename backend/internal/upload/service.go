@@ -86,6 +86,7 @@ func (s minioUploadStorage) RemoveObject(ctx context.Context, bucket, object str
 }
 
 type Service struct {
+	aiIndex   bool
 	db        *gorm.DB
 	storage   uploadStorage
 	presigner *storageurl.Presigner
@@ -127,6 +128,11 @@ func NewService(db *gorm.DB, storage *minio.Client, presigner *storageurl.Presig
 
 func NewRecoveryService(db *gorm.DB, objects *objectstore.Service, quota Quota) *Service {
 	return &Service{db: db, objects: objects, quota: quota}
+}
+
+func (s *Service) WithAIIndex(enabled bool) *Service {
+	s.aiIndex = enabled
+	return s
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInput) (CreateResult, error) {
@@ -231,6 +237,11 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, input CreateInpu
 			}
 			if err := readversions.Completed(tx, session.ID, userID, input.FolderID); err != nil {
 				return err
+			}
+			if s.aiIndex {
+				if err := outbox.AddIndexTask(tx, file.ID, object.ID, object.ContentGeneration); err != nil {
+					return err
+				}
 			}
 			mode = "instant"
 			resultID = file.ID

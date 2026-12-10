@@ -17,7 +17,7 @@ type Event struct {
 	ID, AggregateID  uuid.UUID
 	EventType        string
 	Payload          datatypes.JSON
-	TaskContext      datatypes.JSON
+	TaskPlan         datatypes.JSON
 	TraceContext     datatypes.JSON
 	XID              string `gorm:"column:event_xid"`
 	Seq              int64
@@ -28,21 +28,22 @@ type Position struct {
 	LastSeq, Version int64
 	UpdatedAt        time.Time
 }
-type (
-	Planner func(context.Context, Event) ([]Spec, error)
-	Relay   struct {
-		Accept          func(*gorm.DB, Task, Event, Spec) error
-		Control         *Store
-		Business        *gorm.DB // explicitly read-only connection to the business primary
-		Source          string
-		SourceTable     string
-		ReadTaskContext bool
-		PlanDomain      string
-		ModuleName      string
-		Rows, Bytes     int
-		Plan            Planner
-	}
-)
+type Relay struct {
+	Control     *Store
+	Business    *gorm.DB
+	Source      string
+	SourceTable string
+	PlanDomain  string
+	ModuleName  string
+	Rows, Bytes int
+}
+
+// LegacyRelay is used by the offline importer with the original schema.
+type LegacyRelay struct {
+	Relay
+	Plan   func(context.Context, Event) ([]Spec, error)
+	Accept func(*gorm.DB, Task, Event, Spec) error
+}
 
 const SubscriptionPlanVersion = 1
 
@@ -53,19 +54,30 @@ func (r *Relay) module() string {
 	return "relay"
 }
 func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
-	table := r.SourceTable
-	if table == "" {
-		table = "outbox_events"
+	return r.read(ctx, p, false)
+}
+
+func (r *Relay) sourceTable() string {
+	if r.SourceTable != "" {
+		return r.SourceTable
 	}
-	if table != "outbox_events" && table != "ai_cache_projection_outbox" && table != "ai_task_outbox" {
+	return "outbox_events"
+}
+
+func (r *Relay) read(ctx context.Context, p Position, legacy bool) ([]Event, error) {
+	table := r.sourceTable()
+	var plan string
+	switch table {
+	case "outbox_events":
+		if !legacy {
+			plan = ",task_plan"
+		}
+	case "ai_task_outbox":
+	default:
 		return nil, ErrInvalid
 	}
-	columns := ""
-	if r.ReadTaskContext && table == "outbox_events" {
-		columns = ",task_context"
-	}
 	var events []Event
-	err := r.Business.WithContext(ctx).Raw(`SELECT id,aggregate_id,event_type,payload,trace_context,event_xid::text,seq,created_at,aggregate_version`+columns+`
+	err := r.Business.WithContext(ctx).Raw(`SELECT id,aggregate_id,event_type,payload,trace_context,event_xid::text,seq,created_at,aggregate_version`+plan+`
  FROM `+table+`
  WHERE event_xid < pg_snapshot_xmin(pg_current_snapshot())
  AND (event_xid,seq) > (?::xid8,?) ORDER BY event_xid,seq LIMIT ?`, p.LastXID, p.LastSeq, r.Rows).Scan(&events).Error
@@ -74,8 +86,15 @@ func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
 	}
 	n := 0
 	total := 0
-	for _, e := range events {
-		size := len(e.Payload)
+	for i := range events {
+		e := &events[i]
+		if table == "ai_task_outbox" {
+			e.TaskPlan = e.Payload
+		}
+		size := len(e.Payload) + len(e.TaskPlan)
+		if table == "ai_task_outbox" {
+			size = len(e.Payload)
+		}
 		if n > 0 && total+size > r.Bytes {
 			break
 		}
@@ -86,7 +105,21 @@ func (r *Relay) Read(ctx context.Context, p Position) ([]Event, error) {
 }
 
 func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
-	if r.Rows <= 0 || r.Bytes <= 0 || (r.Plan == nil && r.PlanDomain == "") {
+	if r.PlanDomain != EffectCore && r.PlanDomain != EffectAI {
+		return 0, ErrInvalid
+	}
+	return r.step(ctx, token, nil)
+}
+
+func (r *LegacyRelay) Step(ctx context.Context, token uuid.UUID) (int, error) {
+	if r.Control.ProtocolVersion != 2 || r.Plan == nil {
+		return 0, ErrInvalid
+	}
+	return r.Relay.step(ctx, token, r)
+}
+
+func (r *Relay) step(ctx context.Context, token uuid.UUID, legacy *LegacyRelay) (int, error) {
+	if r.Rows <= 0 || r.Bytes <= 0 {
 		return 0, ErrInvalid
 	}
 	if err := r.Control.DB.WithContext(ctx).Exec("INSERT INTO relay_positions(source) VALUES(?) ON CONFLICT DO NOTHING", r.Source).Error; err != nil {
@@ -96,7 +129,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 	if err := r.Control.DB.WithContext(ctx).Raw("SELECT source,last_xid::text AS last_x_id,last_seq,version,updated_at FROM relay_positions WHERE source=?", r.Source).Scan(&p).Error; err != nil {
 		return 0, err
 	}
-	events, err := r.Read(ctx, p)
+	events, err := r.read(ctx, p, legacy != nil)
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
@@ -122,32 +155,24 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 		var planErr error
 		var plan *TaskPlan
 		var planDigest string
-		if digestErr != nil {
+		switch {
+		case digestErr != nil:
 			planErr = digestErr
-		} else if len(e.Payload) > r.Bytes {
-			planErr = fmt.Errorf("event exceeds maximum payload: %d", len(e.Payload))
-		} else if e.EventType == TaskPlanEvent && r.PlanDomain != "" {
+		case len(e.Payload) > r.Bytes || len(e.TaskPlan) > r.Bytes:
+			planErr = fmt.Errorf("event exceeds maximum payload: %d", max(len(e.Payload), len(e.TaskPlan)))
+		case legacy != nil:
+			specs, planErr = legacy.Plan(ctx, e)
+			if planErr != nil && !errors.Is(planErr, ErrInvalid) {
+				return 0, planErr
+			}
+		case len(e.TaskPlan) != 0:
 			var decoded TaskPlan
-			decoded, planDigest, planErr = r.Control.Registry.parsePlan(e.Payload, r.PlanDomain)
+			decoded, planDigest, planErr = r.Control.Registry.parsePlan(e.TaskPlan, r.PlanDomain)
 			if planErr == nil {
 				plan = &decoded
 			}
-		} else if r.Plan != nil {
-			specs, planErr = r.Plan(ctx, e)
-		} else {
+		case e.EventType == TaskPlanEvent:
 			planErr = ErrInvalid
-		}
-		if planErr == nil && r.PlanDomain != "" {
-			for _, spec := range specs {
-				def, err := r.Control.Registry.Validate(spec)
-				if err != nil || def.Target() != r.PlanDomain {
-					planErr = ErrInvalid
-					break
-				}
-			}
-		}
-		if planErr != nil && digestErr == nil && len(e.Payload) <= r.Bytes && !errors.Is(planErr, ErrInvalid) {
-			return 0, planErr
 		}
 		reason := ""
 		if planErr != nil {
@@ -187,7 +212,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 			}
 			plan, _ := json.Marshal(item.specs)
 			if item.plan != nil {
-				plan = e.Payload
+				plan = e.TaskPlan
 			}
 			status := "accepted"
 			if item.reason != "" {
@@ -218,6 +243,7 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 				}
 				continue
 			}
+			// Only the offline importer supplies legacy specifications.
 			for _, spec := range item.specs {
 				if len(spec.Trace) == 0 {
 					spec.Trace = json.RawMessage(e.TraceContext)
@@ -236,8 +262,8 @@ func (r *Relay) Step(ctx context.Context, token uuid.UUID) (int, error) {
 					}
 					continue
 				}
-				if r.Accept != nil {
-					if err := r.Accept(tx, task, e, spec); err != nil {
+				if legacy.Accept != nil {
+					if err := legacy.Accept(tx, task, e, spec); err != nil {
 						return err
 					}
 				}

@@ -85,7 +85,7 @@ func TestDirectAISchemaAndSummaryNodeReuse(t *testing.T) {
 	in := testInput()
 	applyDirectIntent(t, p, in)
 	var count int64
-	if e := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 23 {
+	if e := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'").Scan(&count).Error; e != nil || count != 21 {
 		t.Fatal("AI table count", count, e)
 	}
 	task := directTask("ai.source.prepare", in)

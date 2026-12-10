@@ -14,7 +14,7 @@ parser_replicas=
 usage() {
   cat <<'USAGE'
 Usage: ./deploy/up.sh [--no-build] [--distributed-workers] [--ai-split] [--redis-split] [--search-indexer] [--search-backends] [--observability] [--api-replicas N] [--aisvc-replicas N] [--parser-replicas N]
-Core default: async-control, upload/object/media/gc workers; independent business/control/AI migrations. AI uses explicit roles by default.
+Core default: async-control, core-outbox-relay, upload/object/media/gc workers; independent business/control/AI migrations. AI uses explicit roles by default.
 --ai-split is a compatibility alias; combined AI execution has retired.
 --distributed-workers is retained as an alias for the default explicit roles.
 The script stops application writers, runs database migrations, and starts the application.
@@ -59,11 +59,11 @@ if [[ ${AI_ENABLED:-true} == true && ${AI_EMBEDDING_DIMENSION:-1024} != 1024 ]];
   echo 'AI_EMBEDDING_DIMENSION must match vector(1024).' >&2; exit 1
 fi
 profiles=(--profile app --profile client-cache)
-services=(postgres async-postgres redis rabbitmq minio minio-init migrate migrate-control async-reader-init cache-control-init api web async-control upload-worker object-worker media-worker gc-worker cache-worker)
-targets=(migrate api async-control upload-worker object-worker media-worker gc-worker cache-worker web)
+services=(postgres async-postgres redis rabbitmq minio minio-init migrate migrate-control async-reader-init cache-control-init api web async-control core-outbox-relay upload-worker object-worker media-worker gc-worker cache-worker)
+targets=(migrate api async-control core-outbox-relay upload-worker object-worker media-worker gc-worker cache-worker web)
 if [[ ${AI_ENABLED:-true} == true ]]; then
-  targets+=(core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector)
-  profiles+=(--profile ai-split); services+=(ai-postgres ai-cache-worker migrate-ai ai-role-init core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker)
+  targets+=(ai-outbox-relay core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector)
+  profiles+=(--profile ai-split); services+=(ai-postgres ai-cache-worker ai-outbox-relay migrate-ai ai-role-init core-internal core-rpc-worker ai-command ai-query ai-content-worker ai-embedding-worker ai-summary-worker)
   if [[ "$search_indexer" == true || ${SEARCH_INDEX_ENABLED:-false} == true || "$search_backends" == true ]]; then
     if [[ -n ${SEARCH_ES_ENDPOINT:-} || "$search_backends" == true ]]; then services+=(ai-text-projector); fi
     if [[ -n ${SEARCH_QDRANT_ENDPOINT:-} || "$search_backends" == true ]]; then services+=(ai-vector-projector); fi
@@ -86,7 +86,7 @@ compose=(docker compose --env-file "$env_file" -f "$deploy_dir/compose.yaml")
 "${compose[@]}" "${profiles[@]}" config --quiet
 if [[ "$build" == true ]]; then "$deploy_dir/build.sh" "${targets[@]}"; fi
 # Stop application writers before running the schema migrations.
-"${compose[@]}" --profile app --profile client-cache --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop cache-worker ai-cache-worker api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-command core-rpc-worker ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
+"${compose[@]}" --profile app --profile client-cache --profile distributed --profile legacy-aliases --profile ai --profile ai-split --profile search --profile parser stop core-outbox-relay cache-worker ai-cache-worker ai-outbox-relay api worker outbox-relay maintenance-worker object-worker media-worker upload-worker aisvc ai-query ai-indexer search-indexer parser-svc async-control gc-worker core-internal ai-command core-rpc-worker ai-content-worker ai-embedding-worker ai-summary-worker ai-text-projector ai-vector-projector
 # Removed services may still exist as preserved containers from an old Compose
 # definition. Stop exactly this project's retired writers by their labels.
 coord_project=$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')

@@ -22,12 +22,11 @@ import (
 )
 
 type Planner struct {
-	ProtocolVersion int
-	AIIntent        func(aiprotocol.Intent) (asynccontrol.Spec, error)
-	Read            *gorm.DB
-	AI, Search      bool
-	GCDelay         time.Duration
-	OutputSafety    time.Duration
+	AIIntent     func(aiprotocol.Intent) (asynccontrol.Spec, error)
+	Read         *gorm.DB
+	AI, Search   bool
+	GCDelay      time.Duration
+	OutputSafety time.Duration
 }
 
 func pack(kind, key, owner, resource string, in asyncprotocol.Input) asynccontrol.Spec {
@@ -42,76 +41,6 @@ func pack(kind, key, owner, resource string, in asyncprotocol.Input) asynccontro
 	return asynccontrol.Spec{Kind: kind, SemanticKey: key, OwnerKey: owner, ResourceKey: resource, ShardKey: shard, Input: b}
 }
 
-type outboxTaskContext struct {
-	Input        *asyncprotocol.Input `json:"input"`
-	Kind         string               `json:"kind"`
-	AvailableAt  time.Time            `json:"available_at"`
-	CreatedAt    time.Time            `json:"created_at"`
-	GCEligibleAt time.Time            `json:"gc_eligible_at"`
-	Ignore       bool                 `json:"ignore"`
-}
-
-// PlanOutbox registers Core work using only the persisted event and its task context.
-func (p *Planner) PlanOutbox(ctx context.Context, e asynccontrol.Event) ([]asynccontrol.Spec, error) {
-	switch e.EventType {
-	case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1,
-		eventcontract.EventObjectVerifyRequestedV1, eventcontract.EventObjectReadyV1,
-		eventcontract.EventMediaThumbnailRequestedV1, eventcontract.EventObjectGCRequestedV1:
-		var data outboxTaskContext
-		if json.Unmarshal(e.TaskContext, &data) != nil || (!data.Ignore && data.Input == nil) {
-			return nil, fmt.Errorf("%w: missing Core outbox task context", asynccontrol.ErrInvalid)
-		}
-		if data.Ignore {
-			return nil, nil
-		}
-		in := *data.Input
-		switch e.EventType {
-		case eventcontract.EventStorageOperationRecoverV1, eventcontract.EventUploadOperationRecoverV1:
-			if in.OperationID != e.AggregateID || data.Kind == "" || data.AvailableAt.IsZero() ||
-				(data.Kind == storageops.MultipartComplete && (in.SessionID == uuid.Nil || in.OwnerID == uuid.Nil)) {
-				return nil, asynccontrol.ErrInvalid
-			}
-			owner, resource := "", "operation:"+in.OperationID.String()
-			if in.SessionID != uuid.Nil {
-				owner, resource = "owner:"+in.OwnerID.String(), "session:"+in.SessionID.String()
-			}
-			if in.ObjectID != uuid.Nil {
-				resource = "object:" + in.ObjectID.String()
-			}
-			task := pack(data.Kind, data.Kind+":"+in.OperationID.String(), owner, resource, in)
-			task.NotBefore = data.AvailableAt
-			if data.Kind == "multipart.sweep" {
-				task.NotBefore = data.CreatedAt.Add(p.outputSafety())
-			}
-			return []asynccontrol.Spec{task}, nil
-		case eventcontract.EventObjectVerifyRequestedV1:
-			if in.SessionID != e.AggregateID || in.OwnerID == uuid.Nil || in.Bucket == "" || in.Key == "" {
-				return nil, asynccontrol.ErrInvalid
-			}
-			return []asynccontrol.Spec{pack("upload.verify", "upload.verify:"+in.SessionID.String()+":v1",
-				"owner:"+in.OwnerID.String(), "session:"+in.SessionID.String(), in)}, nil
-		default:
-			if in.ObjectID != e.AggregateID || in.ContentGeneration < 1 || in.Bucket == "" || in.Key == "" {
-				return nil, asynccontrol.ErrInvalid
-			}
-			resource := "object:" + in.ObjectID.String()
-			if e.EventType == eventcontract.EventObjectGCRequestedV1 {
-				task := pack("object.authorize_delete", fmt.Sprintf("object.gc:%s:%d:%d", in.ObjectID, in.ContentGeneration, in.DeletionGeneration), "", resource, in)
-				eligible := data.GCEligibleAt
-				if eligible.IsZero() {
-					eligible = e.CreatedAt
-				}
-				task.NotBefore = eligible.Add(p.GCDelay)
-				return []asynccontrol.Spec{task}, nil
-			}
-			key := fmt.Sprintf("thumbnail:%s:%d:v1", in.ObjectID, in.ContentGeneration)
-			return []asynccontrol.Spec{pack("thumbnail", key, "", resource, in)}, nil
-		}
-	default:
-		return p.Plan(ctx, e)
-	}
-}
-
 func (p *Planner) outputSafety() time.Duration {
 	if p.OutputSafety == 0 {
 		return time.Hour
@@ -124,19 +53,8 @@ func (p *Planner) Plan(ctx context.Context, e asynccontrol.Event) ([]asynccontro
 	var tasks []asynccontrol.Spec
 	switch e.EventType {
 	case readprotocol.Event:
-		var bundle readprotocol.Bundle
-		if json.Unmarshal(e.Payload, &bundle) != nil || bundle.Validate() != nil || bundle.Source != "core" {
-			return nil, asynccontrol.ErrInvalid
-		}
-		// During a v2 expansion rollout, retain the fact in the source/inbox
-		// without creating a task that requires the v3-only cache worker.
-		// Conditional reads cannot be enabled in v2; activation uses a cold
-		// namespace after all writers and the v3 handover have been audited.
-		if p.ProtocolVersion != 3 {
-			return nil, nil
-		}
-		key := "cache.version.publish:" + e.ID.String()
-		return []asynccontrol.Spec{{Kind: readprotocol.TaskKind, SemanticKey: key, OwnerKey: "cache:" + bundle.Scopes[0].OwnerID.String(), ResourceKey: key, ShardKey: key, Input: json.RawMessage(e.Payload)}}, nil
+		// This event is adopted through a single-node plan on the current schema.
+		return nil, nil
 
 	case aiprotocol.IntentEvent, aiprotocol.TombstoneEvent, eventcontract.EventAIIndexRequestedV1, eventcontract.EventAIReprocessRequestedV1:
 		return nil, nil

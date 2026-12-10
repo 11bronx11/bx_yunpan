@@ -48,6 +48,7 @@ const (
 	DispatchAttemptsExhausted  = "dispatch_attempts_exhausted"
 	PermanentFailure           = "permanent_failure"
 	PredecessorFailed          = "predecessor_failed"
+	CoreIndexTask              = "core.rpc.ai.index"
 	CoreRetireTask             = "core.rpc.ai.retire"
 	CoreCacheQueue             = "core-cache"
 	AICacheQueue               = "ai-cache"
@@ -86,6 +87,7 @@ func CoreRegistry() Registry {
 	}
 	add("upload.verify", "object", 30*time.Minute, 0, true)
 	add(CoreRetireTask, "core-rpc", 10*time.Second, 1, false)
+	add(CoreIndexTask, "core-rpc", 10*time.Second, 1, false)
 	add("thumbnail", "media", 5*time.Minute, 2, false)
 	add("cache.version.publish", CoreCacheQueue, time.Minute, 1, false)
 	r["cache.ai.version.publish"] = Definition{Kind: "cache.ai.version.publish", Queue: AICacheQueue, Timeout: time.Minute, Lifetime: 24 * time.Hour, EffectTarget: EffectAI, Priority: 1}
@@ -194,8 +196,18 @@ func (t Task) IsDirect() bool {
 	return t.ProtocolVersion == 3 || (t.ProtocolVersion == 0 && t.DispatchState != "")
 }
 
+// standalonePlan identifies migrated and newly registered independent work.
+func (t Task) standalonePlan() bool {
+	return t.ChainID == nil || *t.ChainID == singleChainID(t.SemanticKey)
+}
+
 // ReceiptID is stable across executions of the same task.
 func (t Task) ReceiptID() uuid.UUID {
+	// A cache task has a single receipt and no separately published result.
+	switch t.Kind {
+	case "cache.version.publish", "cache.ai.version.publish":
+		return t.ID
+	}
 	return uuid.NewSHA1(t.ID, []byte("domain-receipt-v3:"+t.InputDigest))
 }
 

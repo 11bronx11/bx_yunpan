@@ -159,7 +159,7 @@ func TestRetirementRPCRecoversBothConfirmations(t *testing.T) {
 	}
 	planner := &asyncjobs.Planner{}
 	retry, err := planner.Redo(ctx, s, failed.ID, "fixture restored AI")
-	if err != nil || retry.ParentID == nil || *retry.ParentID != failed.ID || retry.InputDigest != failed.InputDigest {
+	if err != nil || retry.ChainID == nil || retry.ParentID == nil || *retry.ParentID != failed.ID || retry.InputDigest != failed.InputDigest {
 		t.Fatal(retry, err)
 	}
 	client.unavailable = false
@@ -178,4 +178,81 @@ func TestRetirementRPCRecoversBothConfirmations(t *testing.T) {
 		t.Fatal(receipts, client.calls, err)
 	}
 
+}
+
+func TestIndexRPCReplaysAfterLostResponse(t *testing.T) {
+	ctx := context.Background()
+	business := testdb.Business(t)
+	store := asynccontrol.New(testdb.Control(t))
+	store.RetryBase = time.Millisecond
+	object, entry := uuid.New(), uuid.New()
+	if err := business.Transaction(func(tx *gorm.DB) error {
+		return outbox.AddIndexTask(tx, entry, object, 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	relay := asynccontrol.Relay{Control: store, Business: business, Source: "business-primary",
+		PlanDomain: asynccontrol.EffectCore, Rows: 10, Bytes: 1 << 20}
+	token, ok, err := store.AcquireModule(ctx, "relay", "index-test")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if n, err := relay.Step(ctx, token); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	claim := func() asynccontrol.Task {
+		t.Helper()
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+			reserved, ok, err := store.Reserve(ctx, "core-rpc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				task, ok, err := store.Claim(ctx, reserved.Notice())
+				if err != nil || !ok || task.ChainID == nil {
+					t.Fatal(task, ok, err)
+				}
+				return task
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("index task was not dispatched")
+		return asynccontrol.Task{}
+	}
+	calls := 0
+	worker := asyncjobs.RPCWorker{Committer: &asyncjobs.Committer{Business: business, Control: store},
+		Index: func(_ context.Context, got uuid.UUID, generation int64) error {
+			if got != object || generation != 1 {
+				t.Fatal(got, generation)
+			}
+			calls++
+			if calls == 1 {
+				return status.Error(codes.Unavailable, "lost response")
+			}
+			return nil
+		},
+	}
+	first := claim()
+	_, _, err = worker.Execute(ctx, first)
+	if err == nil {
+		t.Fatal("lost response was accepted")
+	}
+	if err := store.Fail(ctx, first, err, false); err != nil {
+		t.Fatal(err)
+	}
+	task := claim()
+	if task.ID != first.ID || task.Attempts != 2 {
+		t.Fatal(task.ID, task.Attempts)
+	}
+	c, _, err := worker.Execute(ctx, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, found, err := worker.Lookup(ctx, task)
+	if err != nil || !found || replay.Outcome != c.Outcome || calls != 2 {
+		t.Fatal(replay, found, calls, err)
+	}
+	if err := store.Complete(ctx, task, replay); err != nil {
+		t.Fatal(err)
+	}
 }

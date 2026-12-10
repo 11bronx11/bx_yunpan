@@ -16,7 +16,7 @@ type AISplit struct {
 	Ask                                                                           bool
 	ProjectionNamespace, TextIndexEpoch, VectorIndexEpoch                         string
 	TLS                                                                           serviceauth.TLS
-	QueryDSN, ComputeDSN, CommitDSN, MigrationDSN                                 string
+	QueryDSN, CommitDSN, MigrationDSN                                             string
 	CoreAddr, CoreAdvertise, CoreTarget, QueryAddr, QueryAdvertise, QueryTarget   string
 	CoreToken, QueryToken, ParserToken                                            string
 	ScopeSigningSeed, ScopePublicKey, ProcessingSigningSeed, ProcessingPublicKey  string
@@ -33,7 +33,7 @@ func loadAISplit() AISplit {
 		Ask:                 envBool("AI_ASK_ENABLED", true),
 		ProjectionNamespace: env("AI_PROJECTION_NAMESPACE", "bx-ai"), TextIndexEpoch: env("AI_TEXT_INDEX_EPOCH", env("SEARCH_INDEX_EPOCH", "v1")), VectorIndexEpoch: env("AI_VECTOR_INDEX_EPOCH", env("SEARCH_INDEX_EPOCH", "v1")),
 		TLS:      serviceauth.TLS{CA: env("INTERNAL_GRPC_TLS_CA", ""), Cert: env("INTERNAL_GRPC_TLS_CERT", ""), Key: env("INTERNAL_GRPC_TLS_KEY", ""), ServerName: env("INTERNAL_GRPC_TLS_SERVER_NAME", "")},
-		QueryDSN: env("AI_QUERY_DSN", ""), ComputeDSN: env("AI_COMPUTE_DSN", ""), CommitDSN: env("AI_COMMIT_DSN", ""), MigrationDSN: env("AI_MIGRATION_DSN", ""),
+		QueryDSN: env("AI_QUERY_DSN", ""), CommitDSN: env("AI_COMMIT_DSN", ""), MigrationDSN: env("AI_MIGRATION_DSN", ""),
 		CoreAddr: env("CORE_INTERNAL_GRPC_ADDR", ":51053"), CoreAdvertise: env("CORE_INTERNAL_ADVERTISE_ADDR", "core-internal:51053"), CoreTarget: env("CORE_INTERNAL_TARGET", "core-internal:51053"),
 		QueryAddr: env("AI_QUERY_GRPC_ADDR", ":51054"), QueryAdvertise: env("AI_QUERY_ADVERTISE_ADDR", "ai-query:51054"), QueryTarget: env("AI_QUERY_TARGET", "ai-query:51054"),
 		CoreToken: env("CORE_INTERNAL_SERVICE_TOKEN", ""), QueryToken: env("AI_QUERY_SERVICE_TOKEN", ""), ParserToken: env("PARSER_SERVICE_TOKEN", ""),

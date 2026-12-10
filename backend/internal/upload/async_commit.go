@@ -118,7 +118,6 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 			if err := s.finishAsync(tx, session, object); err != nil {
 				return decision, err
 			}
-			decision.PublishedObjectID, decision.PublishedGeneration = object.ID, object.ContentGeneration
 			return decision, nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -178,7 +177,6 @@ func (s *Service) CommitAsync(tx *gorm.DB, kind string, in asyncprotocol.Input, 
 		if err := s.finishAsync(tx, session, object); err != nil {
 			return decision, err
 		}
-		decision.PublishedObjectID, decision.PublishedGeneration = object.ID, object.ContentGeneration
 	case storageops.MultipartAbort:
 		if session.StorageUploadID == in.UploadID {
 			if err := tx.Model(&session).Update("storage_upload_id", "").Error; err != nil {
@@ -257,6 +255,11 @@ func (s *Service) finishAsync(tx *gorm.DB, session Session, object objectstore.O
 	}
 	if err := outbox.AddTyped(tx.Statement.Context, tx, eventcontract.EnvelopeInput{EventType: eventcontract.EventObjectReadyV1, AggregateID: object.ID, AggregateVersion: object.Version + 1, Producer: "committer", Payload: eventcontract.ObjectReadyV1{ObjectID: object.ID}}); err != nil {
 		return err
+	}
+	if s.aiIndex {
+		if err := outbox.AddIndexTask(tx, entry.ID, object.ID, object.ContentGeneration); err != nil {
+			return err
+		}
 	}
 	_, err = enqueueStagingDelete(tx, session)
 	return err

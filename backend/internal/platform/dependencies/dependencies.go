@@ -8,6 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	redis "github.com/redis/go-redis/v9"
@@ -80,16 +82,29 @@ func openPostgres(ctx context.Context, cfg config.Config) (*gorm.DB, *sql.DB, er
 	if primaryDSN == "" {
 		primaryDSN = cfg.Postgres.DSN
 	}
-	gormDB, err := gorm.Open(postgres.Open(primaryDSN), &gorm.Config{TranslateError: true, Logger: databaseLogger})
+	pg, err := pgx.ParseConfig(primaryDSN)
 	if err != nil {
+		return nil, nil, fmt.Errorf("invalid PostgreSQL DSN")
+	}
+	if cfg.Outbox.GCDelay >= 0 && cfg.Async.TaskLifetime > 0 && cfg.Async.OutputSafety > 0 {
+		pg.RuntimeParams["bx.task_lifetime"] = postgresInterval(cfg.Async.TaskLifetime)
+		pg.RuntimeParams["bx.output_safety"] = postgresInterval(cfg.Async.OutputSafety)
+		pg.RuntimeParams["bx.gc_delay"] = postgresInterval(cfg.Outbox.GCDelay)
+	}
+	pool := stdlib.OpenDB(*pg)
+	gormDB, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{TranslateError: true, Logger: databaseLogger})
+	if err != nil {
+		_ = pool.Close()
 		return nil, nil, fmt.Errorf("create gorm database: %w", err)
 	}
 	// Database SQL spans follow the active request or task trace when tracing is enabled.
 	if err := gormDB.Use(otelgorm.NewPlugin()); err != nil {
+		_ = pool.Close()
 		return nil, nil, fmt.Errorf("install gorm tracing plugin: %w", err)
 	}
 	sqlDB, err := gormDB.DB()
 	if err != nil {
+		_ = pool.Close()
 		return nil, nil, fmt.Errorf("get sql database: %w", err)
 	}
 	sqlDB.SetMaxOpenConns(cfg.Postgres.MaxOpenConns)
@@ -140,4 +155,9 @@ func (s *Set) AdvisoryProbes() []health.Probe {
 
 func newRedisClient(addr, password string, db int) *redis.Client {
 	return redis.NewClient(&redis.Options{Addr: addr, Password: password, DB: db, ContextTimeoutEnabled: true})
+}
+
+// Use numeric seconds so PostgreSQL can parse short and multi-day durations.
+func postgresInterval(duration time.Duration) string {
+	return fmt.Sprintf("%.6f seconds", duration.Seconds())
 }

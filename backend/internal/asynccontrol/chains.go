@@ -2,10 +2,12 @@ package asynccontrol
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +34,7 @@ type TaskPlan struct {
 
 type PlanNode struct {
 	Key         string          `json:"key"`
+	SemanticKey string          `json:"semantic_key,omitempty"`
 	Kind        string          `json:"kind"`
 	OwnerKey    string          `json:"owner_key,omitempty"`
 	ResourceKey string          `json:"resource_key"`
@@ -49,8 +52,16 @@ func PlanTaskID(plan uuid.UUID, key string) uuid.UUID {
 	return taskID(planSemanticKey(plan, key))
 }
 
+func singleChainID(semanticKey string) uuid.UUID {
+	return uuid.UUID(md5.Sum([]byte("bx/async/chain/v1:" + semanticKey)))
+}
+
 func (n PlanNode) spec(plan TaskPlan) Spec {
-	return Spec{Kind: n.Kind, SemanticKey: planSemanticKey(plan.ID, n.Key), OwnerKey: n.OwnerKey,
+	key := n.SemanticKey
+	if key == "" {
+		key = planSemanticKey(plan.ID, n.Key)
+	}
+	return Spec{Kind: n.Kind, SemanticKey: key, OwnerKey: n.OwnerKey,
 		ResourceKey: n.ResourceKey, ShardKey: n.ShardKey, Input: n.Input, NotBefore: n.NotBefore, Deadline: plan.Deadline}
 }
 
@@ -72,6 +83,13 @@ func (r Registry) parsePlan(payload []byte, domain string) (TaskPlan, string, er
 		def, err := r.Validate(node.spec(plan))
 		if err != nil || def.Target() != domain || !validPlanQueue(def.Queue, domain) || !planNodeKey.MatchString(node.Key) ||
 			(!node.NotBefore.IsZero() && !node.NotBefore.Before(plan.Deadline)) {
+			return plan, "", ErrInvalid
+		}
+		if (def.Queue == CoreCacheQueue || def.Queue == AICacheQueue) && len(plan.Nodes) != 1 {
+			return plan, "", ErrInvalid
+		}
+		if node.SemanticKey != "" && (len(plan.Nodes) != 1 || len(node.Requires) != 0 ||
+			plan.ID != singleChainID(node.SemanticKey) || !validNodeSemanticKey(node)) {
 			return plan, "", ErrInvalid
 		}
 		if _, duplicate := incoming[node.Key]; duplicate {
@@ -113,16 +131,24 @@ func (r Registry) parsePlan(payload []byte, domain string) (TaskPlan, string, er
 	return plan, digest, nil
 }
 
+func validNodeSemanticKey(node PlanNode) bool {
+	prefix := node.Kind
+	if node.Kind == "object.authorize_delete" {
+		prefix = "object.gc"
+	}
+	return strings.HasPrefix(node.SemanticKey, prefix+":")
+}
+
 func validPlanQueue(queue, domain string) bool {
 	switch domain {
 	case EffectCore:
 		switch queue {
-		case "upload", "object", "media", "gc", "core-command", "core-rpc":
+		case "upload", "object", "media", "gc", "core-command", "core-rpc", CoreCacheQueue:
 			return true
 		}
 	case EffectAI:
 		switch queue {
-		case "ai-content", "ai-embedding", "ai-summary", "ai-project-text", "ai-project-vector", "ai-maintenance":
+		case "ai-content", "ai-embedding", "ai-summary", "ai-project-text", "ai-project-vector", "ai-maintenance", AICacheQueue:
 			return true
 		}
 	}
@@ -143,8 +169,19 @@ func (s *Store) acceptPlan(tx *gorm.DB, plan TaskPlan, domain, digest string, e 
 			if err := tx.Table("task_chains").Where("id=?", plan.ID).Take(&existing).Error; err != nil {
 				return err
 			}
-			if existing.Domain != domain || existing.InputDigest != digest {
+			if existing.Domain != domain {
 				return ErrConflict
+			}
+			if existing.InputDigest != digest {
+				if len(plan.Nodes) != 1 || plan.Nodes[0].SemanticKey == "" {
+					return ErrConflict
+				}
+				// A repeated request can supply a newer schedule. Preserve the
+				// first accepted task and compare the immutable execution identity.
+				spec := plan.Nodes[0].spec(plan)
+				if _, err := s.ensureTask(tx, spec, "", &plan.ID, false); err != nil {
+					return err
+				}
 			}
 		} else {
 			for _, node := range plan.Nodes {
@@ -183,6 +220,11 @@ func lockTaskChain(tx *gorm.DB, id uuid.UUID) error {
 // are updated under this lock. Waiting expiry takes no locks on active rows.
 func finishPlanTask(tx *gorm.DB, t Task, now time.Time) error {
 	id := *t.ChainID
+	var hasSuccessors bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM task_dependencies WHERE chain_id=? AND predecessor_id=?)`,
+		id, t.ID).Scan(&hasSuccessors).Error; err != nil || !hasSuccessors {
+		return err
+	}
 	if err := lockTaskChain(tx, id); err != nil {
 		return err
 	}

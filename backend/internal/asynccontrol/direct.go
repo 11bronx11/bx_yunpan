@@ -188,7 +188,7 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 		if cur.State != Running || cur.Token == nil || t.Token == nil || *cur.Token != *t.Token || cur.Generation != t.Generation || cur.LeaseUntil == nil || !cur.LeaseUntil.After(now) {
 			return ErrLost
 		}
-		if cur.ChainID == nil && c.Outcome == Succeeded && s.PlanCompleted != nil {
+		if cur.standalonePlan() && c.Outcome == Succeeded && s.PlanCompleted != nil {
 			specs, e := s.PlanCompleted(cur, c)
 			if e != nil {
 				return e
@@ -214,7 +214,7 @@ func (s *Store) Complete(ctx context.Context, t Task, c Completion) (err error) 
 				}
 			}
 		}
-		if cur.ChainID == nil && cur.EffectTarget == EffectAI && s.AfterTerminal != nil {
+		if cur.standalonePlan() && cur.EffectTarget == EffectAI && s.AfterTerminal != nil {
 			if e := tx.Table("ai_job_task_links").Where("task_id=?", cur.ID).Update("completion_refs", string(refsOrEmpty(c.Refs))).Error; e != nil {
 				return e
 			}
@@ -241,7 +241,7 @@ func refsOrEmpty(refs json.RawMessage) []byte {
 }
 
 func (s *Store) abandonDirect(tx *gorm.DB, t Task) error {
-	if t.ChainID != nil || s.PlanAbandoned == nil || t.Generation == 0 || t.Phase == "reconcile" {
+	if !t.standalonePlan() || s.PlanAbandoned == nil || t.Generation == 0 || t.Phase == "reconcile" {
 		return nil
 	}
 	specs, e := s.PlanAbandoned(t)
@@ -267,7 +267,7 @@ func executionFailure(t Task, now time.Time) string {
 }
 
 func (s *Store) reconcileDirect(tx *gorm.DB, t *Task, reason, message string, now time.Time) error {
-	if (t.ChainID != nil && t.Generation == 0) || t.ReceiptCheckClaimed || t.Dispatches >= t.MaxDispatches {
+	if (!t.standalonePlan() && t.Generation == 0) || t.ReceiptCheckClaimed || t.Dispatches >= t.MaxDispatches {
 		return s.stopDirect(tx, t, reason, message, now)
 	}
 	t.Phase = "reconcile"
@@ -296,7 +296,7 @@ func (s *Store) stopDirect(tx *gorm.DB, t *Task, reason, message string, now tim
 	if !Terminal(outcome) {
 		outcome = PermanentFailure
 	}
-	if t.ChainID != nil && t.Generation == 0 {
+	if !t.standalonePlan() && t.Generation == 0 {
 		state, outcome = Done, Skipped
 	}
 	lastError := message
@@ -321,9 +321,11 @@ func (s *Store) finishDirect(tx *gorm.DB, t Task, message string, now time.Time)
 		}
 	}
 	if t.ChainID != nil {
-		return finishPlanTask(tx, t, now)
+		if err := finishPlanTask(tx, t, now); err != nil {
+			return err
+		}
 	}
-	if s.AfterTerminal != nil {
+	if t.standalonePlan() && s.AfterTerminal != nil {
 		return s.AfterTerminal(tx, s, t, t.Outcome)
 	}
 	return nil

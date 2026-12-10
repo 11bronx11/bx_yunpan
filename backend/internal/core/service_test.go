@@ -187,7 +187,7 @@ func TestProcessingGrantRequiresLiveReference(t *testing.T) {
 }
 
 func TestReprocessUnavailableFileDoesNotCreateJob(t *testing.T) {
-	db := testdb.Business(t)
+	db := testdb.LegacyBusiness(t)
 	job, _, err := RequestReprocess(context.Background(), db, uuid.New(), uuid.New(), uuid.NewString(), []string{"summary"}, aiprotocol.Profile{ID: "default", Revision: "v1", EnableSummary: true})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("inaccessible command must match HTTP 404 contract: %v", err)

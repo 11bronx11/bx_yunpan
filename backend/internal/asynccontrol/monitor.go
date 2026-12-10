@@ -15,7 +15,7 @@ import (
 
 // Monitor exposes process liveness separately from dependency readiness and
 // module ownership. A standby module is healthy; ownership is a separate gauge.
-func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm.DB, broker *Broker, logger *slog.Logger) (func(), error) {
+func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm.DB, broker *Broker, relay *Relay, logger *slog.Logger) (func(), error) {
 	if addr == "" {
 		return func() {}, nil
 	}
@@ -30,10 +30,10 @@ func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm
 		defer cancel()
 		var one int
 		err := s.critical().WithContext(bounded).Raw("SELECT 1").Scan(&one).Error
-		if err == nil {
+		if err == nil && business != nil {
 			err = business.WithContext(bounded).Raw("SELECT 1").Scan(&one).Error
 		}
-		if err == nil {
+		if err == nil && broker != nil {
 			err = broker.Ready(bounded)
 		}
 		if err != nil {
@@ -49,6 +49,9 @@ func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm
 		fmt.Fprintf(w, "bx_async_commit_calls_total %d\nbx_async_commit_seconds_sum %g\nbx_async_receipt_hits_total %d\n", s.CommitCalls.Load(), float64(s.CommitNanos.Load())/float64(time.Second), s.ReceiptHits.Load())
 		if s.ProtocolVersion == 3 {
 			fmt.Fprintf(w, "bx_async_direct_executions_total %d\nbx_async_direct_recomputes_total %d\nbx_async_completion_reports_total %d\nbx_async_completion_errors_total %d\nbx_async_receipt_checks_total %d\n", s.DirectExecutions.Load(), s.DirectRecomputes.Load(), s.CompletionReports.Load(), s.CompletionErrors.Load(), s.ReceiptChecks.Load())
+		}
+		if relay != nil {
+			relay.writeMetrics(bounded, w)
 		}
 		if holder != "async-control" && !strings.HasPrefix(holder, "control:") {
 			return
@@ -88,21 +91,7 @@ func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm
 				fmt.Fprintf(w, "bx_async_module_active{module=%s,holder=%s} %d\n", strconv.Quote(m.Name), strconv.Quote(m.Holder), v)
 			}
 		}
-		var p Position
-		if err := s.DB.WithContext(bounded).Raw("SELECT source,last_xid::text AS last_x_id,last_seq,updated_at FROM relay_positions WHERE source='business-primary'").Scan(&p).Error; err == nil && p.LastXID != "" {
-			fmt.Fprintf(w, "bx_async_relay_seq %d\nbx_async_relay_position_age_seconds %g\n", p.LastSeq, time.Since(p.UpdatedAt).Seconds())
-			var oldest struct {
-				Age   float64
-				Count int64
-			}
-			if err := business.WithContext(bounded).Raw(`SELECT COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(created_at)),0) AS age,count(*) AS count FROM (SELECT created_at FROM outbox_events WHERE (event_xid,seq)>(?::xid8,?) ORDER BY event_xid,seq LIMIT 2000) sample`, p.LastXID, p.LastSeq).Scan(&oldest).Error; err == nil {
-				fmt.Fprintf(w, "bx_async_relay_unaccepted_sample %d\nbx_async_relay_oldest_sample_seconds %g\n", oldest.Count, oldest.Age)
-			}
-			var xmin string
-			if err := business.WithContext(bounded).Raw("SELECT pg_snapshot_xmin(pg_current_snapshot())::text").Scan(&xmin).Error; err == nil {
-				fmt.Fprintf(w, "bx_async_relay_safe_xmin %s\nbx_async_relay_last_xid %s\n", xmin, p.LastXID)
-			}
-		}
+
 		var quarantines int64
 		if err := s.DB.WithContext(bounded).Table("quarantines").Count(&quarantines).Error; err == nil {
 			fmt.Fprintf(w, "bx_async_quarantines %d\n", quarantines)
@@ -116,4 +105,22 @@ func (s *Store) Monitor(ctx context.Context, addr, holder string, business *gorm
 	}()
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	return func() { stop(); _ = server.Close() }, nil
+}
+
+func (relay *Relay) writeMetrics(ctx context.Context, w http.ResponseWriter) {
+	var p Position
+	if err := relay.Control.DB.WithContext(ctx).Raw("SELECT source,last_xid::text AS last_x_id,last_seq,updated_at FROM relay_positions WHERE source=?", relay.Source).Scan(&p).Error; err == nil && p.LastXID != "" {
+		fmt.Fprintf(w, "bx_async_relay_seq %d\nbx_async_relay_position_age_seconds %g\n", p.LastSeq, time.Since(p.UpdatedAt).Seconds())
+		var oldest struct {
+			Age   float64
+			Count int64
+		}
+		if err := relay.Business.WithContext(ctx).Raw(`SELECT COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(created_at)),0) AS age,count(*) AS count FROM (SELECT created_at FROM `+relay.sourceTable()+` WHERE (event_xid,seq)>(?::xid8,?) ORDER BY event_xid,seq LIMIT 2000) sample`, p.LastXID, p.LastSeq).Scan(&oldest).Error; err == nil {
+			fmt.Fprintf(w, "bx_async_relay_unaccepted_sample %d\nbx_async_relay_oldest_sample_seconds %g\n", oldest.Count, oldest.Age)
+		}
+		var xmin string
+		if err := relay.Business.WithContext(ctx).Raw("SELECT pg_snapshot_xmin(pg_current_snapshot())::text").Scan(&xmin).Error; err == nil {
+			fmt.Fprintf(w, "bx_async_relay_safe_xmin %s\nbx_async_relay_last_xid %s\n", xmin, p.LastXID)
+		}
+	}
 }

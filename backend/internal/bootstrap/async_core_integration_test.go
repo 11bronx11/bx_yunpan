@@ -116,7 +116,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 			}
 			for key, grants := range map[string]string{
 				"TEST_CORE_OUTBOX_DSN":   "GRANT SELECT ON outbox_events TO ",
-				"TEST_CACHE_RECEIPT_DSN": "GRANT SELECT,INSERT ON cache_projection_receipts TO ",
+				"TEST_CACHE_RECEIPT_DSN": "GRANT SELECT,INSERT ON core_cache_receipts TO ",
 			} {
 				dsn := os.Getenv(key)
 				if dsn == "" {
@@ -326,7 +326,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 		t.Fatal("API did not commit event without background services")
 	}
 	t.Log("API registration/login/upload admission succeeded with unavailable MQ/control settings")
-	for _, role := range []string{"async-control", "upload-worker", "object-worker", "media-worker", "gc-worker"} {
+	for _, role := range []string{"async-control", "core-outbox-relay", "upload-worker", "object-worker", "media-worker", "gc-worker"} {
 		role := role
 		start(role, func(c context.Context, cfg config.Config, l *slog.Logger) error { return RunAsync(c, cfg, l, role) })
 	}
@@ -334,8 +334,6 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 	if cacheSmoke {
 		start("cache-worker", func(c context.Context, cfg config.Config, l *slog.Logger) error {
 			cfg.AI.Enabled = true
-			cfg.ReadCache.AISourceDSN = "postgres://unavailable@127.0.0.1:1/ai"
-			cfg.ReadCache.AIReceiptDSN = cfg.ReadCache.AISourceDSN
 			cfg.ReadCache.CoreReceiptDSN = os.Getenv("TEST_CACHE_RECEIPT_DSN")
 			cfg.Redis.CacheAddr = os.Getenv("TEST_REDIS_ADDR")
 			return RunAsync(c, cfg, l, "cache-worker")
@@ -399,7 +397,7 @@ func TestAsyncCoreRealDependencies(t *testing.T) {
 				return false
 			}
 			var count int64
-			err := business.Table("cache_projection_receipts").Where("task_id=? AND source='core'", taskID).Count(&count).Error
+			err := business.Table("core_cache_receipts").Where("task_id=?", taskID).Count(&count).Error
 			return err == nil && count == 1
 		})
 	}

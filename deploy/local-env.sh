@@ -96,13 +96,10 @@ export AI_COMMAND_GRPC_ADDR="${app_host}:${AI_COMMAND_GRPC_ADDR##*:}"
 export AI_COMMAND_TARGET="${proxy_app_host}:${AI_COMMAND_GRPC_ADDR##*:}"
 export AI_COMMAND_ADVERTISE_ADDR="$AI_COMMAND_TARGET"
 export AI_QUERY_DSN="${AI_QUERY_DSN:-postgres://yunpan_ai_query:${AI_QUERY_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
-export AI_COMPUTE_DSN="${AI_COMPUTE_DSN:-postgres://yunpan_ai_compute:${AI_COMPUTE_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_COMMIT_DSN="${AI_COMMIT_DSN:-postgres://yunpan_ai_commit:${AI_COMMIT_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_MIGRATION_DSN="${AI_MIGRATION_DSN:-postgres://${AI_POSTGRES_USER:-yunpan_ai}:${AI_POSTGRES_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
-export AI_CACHE_SOURCE_DSN="${AI_CACHE_SOURCE_DSN:-postgres://yunpan_ai_cache_source:${AI_CACHE_SOURCE_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
-export AI_CACHE_RECEIPT_DSN="${AI_CACHE_RECEIPT_DSN:-postgres://yunpan_ai_cache_receipt:${AI_CACHE_RECEIPT_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
 export AI_OUTBOX_DSN="${AI_OUTBOX_DSN:-postgres://yunpan_ai_outbox:${AI_OUTBOX_PASSWORD:-}@${infra_host}:${AI_POSTGRES_PORT:-5434}/${AI_POSTGRES_DB:-yunpan_ai}?sslmode=disable}"
-for task_ai_dsn in AI_OUTBOX_DSN AI_QUERY_DSN AI_COMPUTE_DSN AI_COMMIT_DSN AI_MIGRATION_DSN AI_CACHE_SOURCE_DSN AI_CACHE_RECEIPT_DSN; do
+for task_ai_dsn in AI_OUTBOX_DSN AI_QUERY_DSN AI_COMMIT_DSN AI_MIGRATION_DSN; do
   task_ai_value=${!task_ai_dsn}
   export "$task_ai_dsn=${task_ai_value//@ai-postgres:5432/@${infra_host}:${AI_POSTGRES_PORT:-5434}}"
 done

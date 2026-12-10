@@ -69,7 +69,7 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	driveHTTP := drive.NewHTTP(driveService, identityHTTP.Authenticate(), httpapi.LimitConcurrentRequests(childrenConcurrency)).WithReadCache(reader).WithMutations(mutations)
 	objects := objectstore.NewService(deps.GORM)
-	uploadService := upload.NewService(deps.GORM, deps.Storage, deps.Presigner, deps.Bucket, driveService, objects, identityService, cfg.Upload)
+	uploadService := upload.NewService(deps.GORM, deps.Storage, deps.Presigner, deps.Bucket, driveService, objects, identityService, cfg.Upload).WithAIIndex(cfg.AI.Enabled)
 	uploadHTTP := upload.NewHTTP(uploadService, identityHTTP.Authenticate()).WithMutations(mutations)
 	mediaService := media.NewService(deps.GORM, objects, deps.Storage, deps.Presigner, deps.Bucket, cfg.Storage.ReadURLTTL)
 	fileManager := drive.NewFileManager(driveService, objects, identityService, deps.Presigner, mediaService, cfg.Storage.ReadURLTTL)
@@ -102,7 +102,6 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		}
 		defer cleanup()
 		aiHTTP.Commands = notifier
-		uploadHTTP.WithIndexNotifier(indexAfterCommit(notifier, logger, metrics.Registry))
 	}
 	aiHTTP.ReadCache = versions
 	if cfg.AI.Enabled {

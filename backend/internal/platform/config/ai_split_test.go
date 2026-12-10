@@ -7,18 +7,16 @@ import (
 	"time"
 )
 
-func TestAICacheWorkerUsesDedicatedDatabaseRoles(t *testing.T) {
+func TestAICacheWorkerUsesAICommitRole(t *testing.T) {
 	t.Setenv("ASYNC_CONTROL_DSN", "postgres://fixture/control")
-	t.Setenv("AI_CACHE_SOURCE_DSN", "postgres://reader/ai")
-	t.Setenv("AI_CACHE_RECEIPT_DSN", "postgres://writer/ai")
-	t.Setenv("AI_COMMIT_DSN", "")
+	t.Setenv("AI_COMMIT_DSN", "postgres://writer/ai")
 	t.Setenv("CORE_INTERNAL_SERVICE_TOKEN", "")
 	if _, err := LoadForRole("ai-cache-worker"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AI_CACHE_RECEIPT_DSN", "")
+	t.Setenv("AI_COMMIT_DSN", "")
 	if _, err := LoadForRole("ai-cache-worker"); err == nil {
-		t.Fatal("missing AI cache receipt DSN accepted")
+		t.Fatal("missing AI commit DSN accepted")
 	}
 }
 
@@ -39,7 +37,6 @@ func TestCapabilityFlagMatrixAndRoleModelRequirements(t *testing.T) {
 			a.ProcessingPublicKey = "fixture"
 			a.QueryToken = "fixture"
 			a.QueryDSN = "postgres://fixture/ai"
-			a.ComputeDSN = a.QueryDSN
 			a.CommitDSN = a.QueryDSN
 			cfg := Config{Role: "ai-query", AISplit: a, AI: AI{Provider: "dashscope", ChatMaxOutputTokens: DefaultChatMaxOutputTokens, Dimension: 1024, RequestTimeout: time.Second, MaxObjectBytes: 1024, RerankCandidates: 30, RerankTopK: 8, RerankTimeout: time.Second}, Search: Search{ReadBackend: "postgres", ExternalTimeout: time.Second}}
 			err := cfg.validateAISplit()

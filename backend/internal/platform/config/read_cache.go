@@ -6,7 +6,7 @@ import (
 )
 
 type ReadCache struct {
-	CoreReceiptDSN, AISourceDSN, AIReceiptDSN                     string
+	CoreReceiptDSN                                                string
 	Enabled                                                       bool
 	ProtocolVersion                                               int
 	ProofTTL, FillTimeout, RedisBudget, ControlLease, ClockMargin time.Duration
@@ -15,8 +15,8 @@ type ReadCache struct {
 
 func loadReadCache() ReadCache {
 	return ReadCache{
-		CoreReceiptDSN: env("CACHE_RECEIPT_DSN", ""), AISourceDSN: env("AI_CACHE_SOURCE_DSN", ""), AIReceiptDSN: env("AI_CACHE_RECEIPT_DSN", ""),
-		Enabled: envBool("CLIENT_CACHE_ENABLED", false), ProtocolVersion: envInt("READ_CACHE_PROTOCOL_VERSION", 1),
+		CoreReceiptDSN: env("CACHE_RECEIPT_DSN", ""),
+		Enabled:        envBool("CLIENT_CACHE_ENABLED", false), ProtocolVersion: envInt("READ_CACHE_PROTOCOL_VERSION", 1),
 		ProofTTL: envDuration("READ_CACHE_PROOF_TTL", time.Minute), FillTimeout: envDuration("READ_CACHE_FILL_TIMEOUT", 3*time.Second),
 		RedisBudget: envDuration("READ_CACHE_REDIS_BUDGET", 50*time.Millisecond), ControlLease: envDuration("READ_CACHE_CONTROL_LEASE", 20*time.Second),
 		ClockMargin: envDuration("READ_CACHE_CLOCK_MARGIN", 2*time.Second), FallbackConcurrency: envInt("READ_CACHE_FALLBACK_CONCURRENCY", 4),

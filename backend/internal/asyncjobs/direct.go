@@ -15,7 +15,6 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/ownerepoch"
 	"github.com/11bronx11/bx_yunpan/backend/internal/storageops"
 	"github.com/11bronx11/bx_yunpan/backend/internal/upload"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -99,9 +98,6 @@ func (c *Committer) ApplyDirect(ctx context.Context, t asynccontrol.Task, out as
 	if errors.Is(err, upload.ErrNameConflict) || errors.Is(err, upload.ErrNotFound) || errors.Is(err, drive.ErrConflict) || errors.Is(err, drive.ErrNotFound) || errors.Is(err, gorm.ErrDuplicatedKey) {
 		out.Convergence, out.Error = true, "upload.commit_precondition_failed"
 		err = apply()
-	}
-	if err == nil && decision.PublishedObjectID != uuid.Nil && c.IndexAfterCommit != nil {
-		c.IndexAfterCommit(ctx, decision.PublishedObjectID, decision.PublishedGeneration)
 	}
 	if err == nil && decision.RescheduleAt == nil && c.AfterCommit != nil {
 		err = c.AfterCommit()

@@ -14,21 +14,9 @@ import (
 	"github.com/11bronx11/bx_yunpan/backend/internal/readprotocol"
 	"github.com/11bronx11/bx_yunpan/backend/internal/readversions"
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-type Receipt struct {
-	TaskID                       uuid.UUID `gorm:"primaryKey"`
-	SemanticKey                  string
-	ProtocolVersion              int
-	InputDigest, Source, Outcome string
-	CoveredScopes                datatypes.JSON
-	CompletedAt                  time.Time
-}
-
-func (Receipt) TableName() string { return "cache_projection_receipts" }
 
 type Source struct {
 	Read, Write *gorm.DB
@@ -51,10 +39,11 @@ func (w *Worker) input(t asynccontrol.Task) (readprotocol.Bundle, Source, error)
 		return b, source, asynccontrol.ErrInvalid
 	}
 	target := asynccontrol.EffectCore
+	kind := readprotocol.TaskKind
 	if b.Source == "ai" {
-		target = asynccontrol.EffectAI
+		target, kind = asynccontrol.EffectAI, "cache.ai.version.publish"
 	}
-	if t.EffectTarget != target {
+	if t.EffectTarget != target || t.Kind != kind {
 		return b, source, asynccontrol.ErrConflict
 	}
 	return b, source, nil
@@ -67,19 +56,33 @@ func (w *Worker) Lookup(ctx context.Context, t asynccontrol.Task) (asynccontrol.
 	if err != nil {
 		return asynccontrol.Completion{}, false, err
 	}
-	var r Receipt
-	q := source.Read.WithContext(ctx).Where("task_id=?", t.ID).Find(&r)
-	if q.Error != nil {
+	type receipt struct {
+		TaskID, ResultID                 uuid.UUID
+		InputDigest, EffectKind, Outcome string
+		SemanticKey                      string
+	}
+	read := source.Read.WithContext(ctx)
+	if b.Source == "core" {
+		read = read.Table("core_cache_receipts").Where("semantic_key=? OR task_id=?", t.SemanticKey, t.ID)
+	} else {
+		read = read.Table("ai_commit_receipts").Select("task_id,result_id,input_digest,effect_kind,outcome,published_refs->>'semantic_key' AS semantic_key").
+			Where("task_id=? AND effect_kind=?", t.ID, t.Kind)
+	}
+	var rows []receipt
+	q := read.Limit(2).Find(&rows)
+	if q.Error != nil || len(rows) == 0 {
 		return asynccontrol.Completion{}, false, q.Error
 	}
-	if q.RowsAffected == 0 {
-		return asynccontrol.Completion{}, false, nil
-	}
-	if r.SemanticKey != t.SemanticKey || r.InputDigest != t.InputDigest || r.ProtocolVersion != 3 || r.Source != b.Source {
+	row := rows[0]
+	if len(rows) != 1 || row.TaskID != t.ID || row.ResultID != t.ReceiptID() ||
+		row.SemanticKey != t.SemanticKey || row.InputDigest != t.InputDigest || row.EffectKind != t.Kind {
 		return asynccontrol.Completion{}, false, asynccontrol.ErrConflict
 	}
-	return completion(t, r.Outcome), true, nil
+	c := completion(t, row.Outcome)
+	err = c.Validate(t)
+	return c, err == nil, err
 }
+
 func (w *Worker) Execute(ctx context.Context, t asynccontrol.Task) (asynccontrol.Completion, *time.Time, error) {
 	b, source, err := w.input(t)
 	if err != nil {
@@ -147,9 +150,28 @@ func (w *Worker) Execute(ctx context.Context, t asynccontrol.Task) (asynccontrol
 			return asynccontrol.Completion{}, nil, e
 		}
 	}
-	raw, _ := json.Marshal(covered)
-	r := Receipt{TaskID: t.ID, SemanticKey: t.SemanticKey, ProtocolVersion: 3, InputDigest: t.InputDigest, Source: b.Source, Outcome: asynccontrol.Succeeded, CoveredScopes: raw, CompletedAt: time.Now().UTC()}
-	if err := source.Write.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&r).Error; err != nil {
+	raw, err := json.Marshal(map[string]any{"covered_scopes": covered, "semantic_key": t.SemanticKey})
+	if err != nil {
+		return asynccontrol.Completion{}, nil, err
+	}
+	resultDigest, _, err := asynccontrol.Digest(raw)
+	if err != nil {
+		return asynccontrol.Completion{}, nil, err
+	}
+	values := map[string]any{
+		"task_id": t.ID, "result_id": t.ReceiptID(), "input_digest": t.InputDigest,
+		"result_digest": resultDigest, "effect_kind": t.Kind, "outcome": asynccontrol.Succeeded,
+	}
+	write := source.Write.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true})
+	if b.Source == "core" {
+		values["semantic_key"], values["result_refs"] = t.SemanticKey, string(raw)
+		write = write.Table("core_cache_receipts")
+	} else {
+		values["generation"], values["contract_version"] = t.Generation, t.ContractVersion
+		values["artifact_hash"], values["published_refs"] = "", string(raw)
+		write = write.Table("ai_commit_receipts")
+	}
+	if err := write.Create(values).Error; err != nil {
 		return asynccontrol.Completion{}, nil, err
 	}
 	if w.AfterReceipt != nil {
@@ -157,6 +179,9 @@ func (w *Worker) Execute(ctx context.Context, t asynccontrol.Task) (asynccontrol
 			return asynccontrol.Completion{}, nil, e
 		}
 	}
-	c, _, err := w.Lookup(ctx, t)
+	c, found, err := w.Lookup(ctx, t)
+	if err == nil && !found {
+		err = asynccontrol.ErrReceiptMissing
+	}
 	return c, nil, err
 }

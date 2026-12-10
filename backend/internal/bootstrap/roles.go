@@ -22,7 +22,7 @@ import (
 func RunRole(ctx context.Context, cfg config.Config, logger *slog.Logger, role platformworker.Role) error {
 	switch role {
 	case platformworker.RoleRelay:
-		return RunAsync(ctx, cfg, logger, "async-control")
+		return RunAsync(ctx, cfg, logger, "core-outbox-relay")
 	case platformworker.RoleObject:
 		return RunAsync(ctx, cfg, logger, "object-worker")
 	case platformworker.RoleMedia:
@@ -52,7 +52,7 @@ func searchBackendConfigured(cfg config.Search) bool {
 }
 
 func RunOutboxRelay(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	return RunAsync(ctx, cfg, logger, "async-control")
+	return RunAsync(ctx, cfg, logger, "core-outbox-relay")
 }
 
 func RunObjectWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
